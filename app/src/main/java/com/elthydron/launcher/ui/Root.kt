@@ -79,7 +79,8 @@ fun Root(act: MainActivity, homeEvents: Int) {
         }
     }
 
-    BackHandler(enabled = archiveOpen || folder != null || settingsOpen || pager.currentPage != PAGE_HEARTH) {
+    // Always handled: Back must never close the home screen itself.
+    BackHandler(enabled = true) {
         when {
             archiveOpen -> {
                 archiveOpen = false
@@ -87,7 +88,8 @@ fun Root(act: MainActivity, homeEvents: Int) {
             }
             folder != null -> folder = null
             settingsOpen -> settingsOpen = false
-            else -> scope.launch { pager.animateScrollToPage(PAGE_HEARTH) }
+            pager.currentPage != PAGE_HEARTH -> scope.launch { pager.animateScrollToPage(PAGE_HEARTH) }
+            else -> {}
         }
     }
 

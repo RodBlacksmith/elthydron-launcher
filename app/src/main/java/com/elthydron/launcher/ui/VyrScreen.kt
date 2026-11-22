@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.TimePickerDialog
 import android.os.Build
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -158,7 +159,10 @@ fun VyrScreen(act: MainActivity) {
             }
             Composer(act)
         }
-        if (rulesOpen) RulesSheet(act, onClose = { rulesOpen = false })
+        if (rulesOpen) {
+            BackHandler { rulesOpen = false }
+            RulesSheet(act, onClose = { rulesOpen = false })
+        }
     }
 }
 
