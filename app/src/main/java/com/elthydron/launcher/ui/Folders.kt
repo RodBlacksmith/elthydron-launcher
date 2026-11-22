@@ -91,10 +91,18 @@ private fun FolderApp(
     onOpen: (AppEntry) -> Unit,
     onRemove: (AppEntry) -> Unit,
     modifier: Modifier = Modifier,
+    holo: Color? = null,
+    flicker: Float = 1f,
 ) {
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
-        AppIcon(app, labelColor, labelFont, onClick = { onOpen(app) }, onLongClick = { menu = true })
+        AppIcon(
+            app, labelColor, labelFont,
+            onClick = { onOpen(app) },
+            onLongClick = { menu = true },
+            holo = holo,
+            flicker = flicker,
+        )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text("Take out of $folderTitle") },
@@ -519,6 +527,8 @@ private fun PolnenNet(
                             scaleX = 0.6f + 0.4f * appear
                             scaleY = 0.6f + 0.4f * appear
                         },
+                    holo = holo,
+                    flicker = flicker,
                 )
             }
         }

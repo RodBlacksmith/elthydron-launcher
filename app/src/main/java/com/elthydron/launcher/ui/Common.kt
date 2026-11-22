@@ -21,6 +21,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,6 +144,8 @@ fun AppIcon(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    holo: Color? = null,
+    flicker: Float = 1f,
 ) {
     Column(
         modifier
@@ -143,7 +155,11 @@ fun AppIcon(
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp))
+        if (holo == null) {
+            Image(app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp))
+        } else {
+            HoloIcon(app, holo, flicker)
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             app.label,
@@ -156,6 +172,79 @@ fun AppIcon(
             modifier = Modifier.padding(horizontal = 2.dp),
         )
     }
+}
+
+/**
+ * An icon as a hologram: recoloured in the holo light, with a soft glow behind,
+ * scanlines cut through it, and a flicker that sometimes jolts it sideways.
+ */
+@Composable
+private fun HoloIcon(app: AppEntry, holo: Color, flicker: Float) {
+    val tint = remember(holo) { ColorFilter.colorMatrix(holoMatrix(holo)) }
+    Box(
+        Modifier
+            .size(52.dp)
+            .drawBehind {
+                drawCircle(
+                    Brush.radialGradient(listOf(holo.copy(alpha = 0.35f * flicker), Color.Transparent)),
+                    radius = size.minDimension * 0.62f,
+                )
+                // The projector's base, a thin light just under the icon.
+                drawLine(
+                    holo.copy(alpha = 0.6f * flicker),
+                    Offset(size.width * 0.22f, size.height - 1.dp.toPx()),
+                    Offset(size.width * 0.78f, size.height - 1.dp.toPx()),
+                    1.5.dp.toPx(),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            app.icon,
+            contentDescription = app.label,
+            colorFilter = tint,
+            modifier = Modifier
+                .size(46.dp)
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    alpha = 0.55f + 0.45f * flicker
+                    // Every so often the projection slips.
+                    translationX = if (flicker < 0.79f) 2.dp.toPx() else 0f
+                }
+                .drawWithContent {
+                    drawContent()
+                    val step = 3.dp.toPx()
+                    var y = 0f
+                    while (y < size.height) {
+                        drawLine(
+                            Color.Black,
+                            Offset(0f, y),
+                            Offset(size.width, y),
+                            1.dp.toPx(),
+                            alpha = 0.45f,
+                            blendMode = BlendMode.DstOut,
+                        )
+                        y += step
+                    }
+                },
+        )
+    }
+}
+
+/** Turns any icon into shades of the holo colour, a little brighter than the original. */
+private fun holoMatrix(c: Color): ColorMatrix {
+    val k = 1.35f
+    val r = c.red * k
+    val g = c.green * k
+    val b = c.blue * k
+    return ColorMatrix(
+        floatArrayOf(
+            0.299f * r, 0.587f * r, 0.114f * r, 0f, 12f,
+            0.299f * g, 0.587f * g, 0.114f * g, 0f, 18f,
+            0.299f * b, 0.587f * b, 0.114f * b, 0f, 18f,
+            0f, 0f, 0f, 0.92f, 0f,
+        )
+    )
 }
 
 /** "20:00", or "08:05" — 24-hour, as in Portugal. */
