@@ -112,6 +112,7 @@ fun HearthScreen(
             .pointerInput(Unit) { detectTapGestures(onLongPress = { onOpenSettings() }) }
     ) {
         val frameHeight = maxHeight * 0.52f
+        val frameWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(frameHeight)) {
                 val picture = vault.hearthPicture
@@ -131,7 +132,7 @@ fun HearthScreen(
                 }
                 val clockHeight = 128.dp
                 val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
-                val frameWpx = with(density) { maxWidth.toPx() }
+                val frameWpx = with(density) { frameWidth.toPx() }
                 val frameHpx = with(density) { frameHeight.toPx() }
                 val spot = when {
                     picture.isEmpty() -> ClockSpot.MIDDLE
