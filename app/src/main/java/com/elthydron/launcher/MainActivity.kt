@@ -25,6 +25,7 @@ import com.elthydron.launcher.data.AppEntry
 import com.elthydron.launcher.data.AppRepository
 import com.elthydron.launcher.data.Vault
 import com.elthydron.launcher.data.VyrStore
+import com.elthydron.launcher.elth.Bard
 import com.elthydron.launcher.elth.Body
 import com.elthydron.launcher.elth.CalendarReader
 import com.elthydron.launcher.elth.DayEvent
@@ -48,6 +49,8 @@ class MainActivity : ComponentActivity() {
     lateinit var apps: AppRepository
         private set
     lateinit var body: Body
+        private set
+    lateinit var bard: Bard
         private set
 
     /** Goes up by one every time Home is pressed while we're already home. */
@@ -81,6 +84,7 @@ class MainActivity : ComponentActivity() {
         vyr = VyrStore.get(this)
         apps = AppRepository(this)
         body = Body(this)
+        bard = Bard(this)
 
         Reminders.ensureChannel(this)
         Reminders.rescheduleAll(this)
@@ -99,12 +103,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        bard.start()
     }
 
     override fun onDestroy() {
         apps.stopListening()
         body.stopSteps()
         body.stopWatchingSleep()
+        bard.stop()
         super.onDestroy()
     }
 

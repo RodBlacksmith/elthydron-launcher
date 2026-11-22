@@ -16,6 +16,7 @@ enum class FolderId(val title: String) {
     TECHNOMANCY("Technomancy"),
     WEAVE("The Weave"),
     MULTITUDE("The Multitude"),
+    POLNEN("Across Polnen"),
 }
 
 /** Which apps join a folder on their own, without you placing them. */
@@ -182,6 +183,15 @@ class Vault private constructor(context: Context) {
                 games = false,
             ),
             FolderId.MULTITUDE to FolderRule(emptySet(), emptyList(), games = true),
+            FolderId.POLNEN to FolderRule(
+                packages = setOf(
+                    "com.facebook.katana", "com.facebook.lite", "com.instagram.android",
+                    "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+                    "com.facebook.orca", "com.facebook.mlite", "com.whatsapp", "com.whatsapp.w4b",
+                ),
+                keywords = listOf("facebook", "instagram", "tiktok", "messenger", "whatsapp"),
+                games = false,
+            ),
         )
 
         /** The apps from your old home screen, by package or by name. */

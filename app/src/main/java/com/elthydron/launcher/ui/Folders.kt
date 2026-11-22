@@ -77,6 +77,7 @@ fun FolderOverlay(act: MainActivity, id: FolderId, onClose: () -> Unit, onAdd: (
         FolderId.TECHNOMANCY -> HoloWindow(apps, open, remove, onClose, onAdd)
         FolderId.WEAVE -> WeaveSpiral(apps, open, remove, onClose, onAdd)
         FolderId.MULTITUDE -> MultitudeGathering(apps, open, remove, onClose, onAdd)
+        FolderId.POLNEN -> PolnenNet(apps, open, remove, onClose, onAdd)
     }
 }
 
@@ -413,6 +414,176 @@ private fun MultitudeGathering(
                 .clickable(onClick = onAdd)
                 .padding(8.dp),
         )
+    }
+}
+
+// ---- Across Polnen: a holo net, strands thrown out from the centre ----------------
+
+/** One strand of the net: from the centre through two kinks to its end. */
+private class Strand(val points: List<Offset>, val app: Int?)
+
+@Composable
+private fun PolnenNet(
+    apps: List<AppEntry>,
+    onOpen: (AppEntry) -> Unit,
+    onRemove: (AppEntry) -> Unit,
+    onClose: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val fonts = LocalFonts.current
+    val density = LocalDensity.current
+    val holo = p.holo
+    val t = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { t.animateTo(1f, tween(1400, easing = FastOutSlowInEasing)) }
+    val flicker by rememberInfiniteTransition(label = "net").animateFloat(
+        initialValue = 0.75f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(140), RepeatMode.Reverse),
+        label = "flicker",
+    )
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.75f * min(1f, t.value * 2f)))
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+    ) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val cx = w / 2f
+        val cy = h * 0.53f
+        val margin = with(density) { 46.dp.toPx() }
+        val rMax = min(w / 2f - margin, h * 0.30f)
+        val strands = remember(apps.size, w, h) { weaveNet(apps.size, cx, cy, rMax) }
+        val progress = t.value
+
+        Canvas(Modifier.fillMaxSize()) {
+            val line = holo.copy(alpha = 0.75f * flicker)
+            val thin = holo.copy(alpha = 0.35f * flicker)
+            val stroke = 1.4.dp.toPx()
+            // Strands grow outwards first…
+            for (s in strands) drawPartial(s.points, progress, line, if (s.app != null) stroke else stroke * 0.7f)
+            // …then the uneven rings that make it a net.
+            val ringAlpha = ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            if (ringAlpha > 0f) {
+                for (k in 1..2) {
+                    for (i in strands.indices) {
+                        val a = strands[i].points[k]
+                        val b = strands[(i + 1) % strands.size].points[k]
+                        drawLine(thin.copy(alpha = thin.alpha * ringAlpha), a, b, stroke * 0.6f)
+                    }
+                }
+            }
+            for (s in strands) {
+                for (k in 1 until s.points.size) {
+                    if (progress >= k / 3f) drawCircle(holo.copy(alpha = flicker), 2.2.dp.toPx(), s.points[k])
+                }
+            }
+            drawCircle(holo, (5.dp.toPx() + 2.dp.toPx() * flicker) * min(1f, progress * 3f), Offset(cx, cy))
+        }
+
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 28.dp)
+                .alpha(min(1f, progress * 1.5f)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("ACROSS POLNEN", color = holo, fontFamily = fonts.tech, fontSize = 24.sp, letterSpacing = 4.sp)
+            Text(
+                if (apps.size == 1) "1 OPEN CHANNEL" else "${apps.size} OPEN CHANNELS",
+                color = holo.copy(alpha = 0.65f),
+                fontFamily = fonts.tech,
+                fontSize = 11.sp,
+                letterSpacing = 2.sp,
+            )
+        }
+
+        val iconW = with(density) { 76.dp.toPx() }
+        val iconH = with(density) { 80.dp.toPx() }
+        val appear = ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        for (s in strands) {
+            val index = s.app ?: continue
+            if (index >= apps.size) continue
+            val app = apps[index]
+            val end = s.points.last()
+            key(app.key) {
+                FolderApp(
+                    app, holo, fonts.tech, "Across Polnen", onOpen, onRemove,
+                    Modifier
+                        .offset { IntOffset((end.x - iconW / 2f).roundToInt(), (end.y - iconH / 2f).roundToInt()) }
+                        .graphicsLayer {
+                            alpha = appear
+                            scaleX = 0.6f + 0.4f * appear
+                            scaleY = 0.6f + 0.4f * appear
+                        },
+                )
+            }
+        }
+
+        if (apps.isEmpty()) {
+            Text("NO CHANNELS OPEN", color = holo, fontFamily = fonts.tech, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+        }
+        Text(
+            "+ OPEN A CHANNEL",
+            color = holo,
+            fontFamily = fonts.tech,
+            fontSize = 12.sp,
+            letterSpacing = 2.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp)
+                .clickable(onClick = onAdd)
+                .padding(8.dp),
+        )
+    }
+}
+
+/**
+ * Throws the strands: one per app, plus a few loose ends so it reads as a net.
+ * Angles and lengths are uneven on purpose, but always the same for the same number of apps.
+ */
+private fun weaveNet(appCount: Int, cx: Float, cy: Float, rMax: Float): List<Strand> {
+    val rnd = java.util.Random(1345L + appCount)
+    val loose = if (appCount == 0) 6 else 3
+    val total = appCount + loose
+    // Spread the app strands evenly among the loose ones.
+    val appSlots = HashMap<Int, Int>()
+    for (i in 0 until appCount) appSlots[(i * total) / appCount.coerceAtLeast(1)] = i
+    val out = ArrayList<Strand>()
+    val step = (2.0 * PI / total).toFloat()
+    for (slot in 0 until total) {
+        val app = appSlots[slot]
+        val angle = slot * step - (PI / 2).toFloat() + (rnd.nextFloat() - 0.5f) * step * 0.55f
+        val length = if (app != null) rMax * (0.78f + rnd.nextFloat() * 0.22f) else rMax * (0.38f + rnd.nextFloat() * 0.25f)
+        val dirX = cos(angle)
+        val dirY = sin(angle)
+        val points = ArrayList<Offset>()
+        points += Offset(cx, cy)
+        for (k in 1..3) {
+            val along = length * k / 3f
+            // Kinks wander sideways a little; the end sits exactly on the strand.
+            val wander = if (k == 3) 0f else (rnd.nextFloat() - 0.5f) * length * 0.22f
+            points += Offset(cx + dirX * along - dirY * wander, cy + dirY * along + dirX * wander)
+        }
+        out += Strand(points, app)
+    }
+    return out
+}
+
+/** Draws a polyline up to [fraction] of its segments. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPartial(points: List<Offset>, fraction: Float, color: Color, width: Float) {
+    val segments = points.size - 1
+    val reach = fraction * segments
+    for (i in 0 until segments) {
+        val f = (reach - i).coerceIn(0f, 1f)
+        if (f <= 0f) break
+        val a = points[i]
+        val b = points[i + 1]
+        drawLine(color, a, Offset(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f), width)
     }
 }
 
