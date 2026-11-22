@@ -221,6 +221,22 @@ private fun ArchiveRow(act: MainActivity, app: AppEntry, picking: Boolean, onCho
                     },
                 )
             }
+            DropdownMenuItem(
+                text = { Text("Change icon") },
+                onClick = {
+                    menu = false
+                    act.changeIcon(app)
+                },
+            )
+            if (vault.state.customIcons.containsKey(app.key)) {
+                DropdownMenuItem(
+                    text = { Text("Back to the original icon") },
+                    onClick = {
+                        menu = false
+                        act.resetIcon(app)
+                    },
+                )
+            }
             if (!app.isShortcut) {
                 DropdownMenuItem(
                     text = { Text("App info") },

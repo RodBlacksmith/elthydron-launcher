@@ -65,6 +65,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** Lets a folder's long-press menu change an icon without passing the activity everywhere. */
+private val LocalIconChanger = androidx.compose.runtime.staticCompositionLocalOf<(AppEntry) -> Unit> { {} }
+
 @Composable
 fun FolderOverlay(act: MainActivity, id: FolderId, onClose: () -> Unit, onAdd: () -> Unit) {
     val apps = act.vault.folderApps(id, act.apps.apps)
@@ -73,6 +76,20 @@ fun FolderOverlay(act: MainActivity, id: FolderId, onClose: () -> Unit, onAdd: (
         onClose()
     }
     val remove: (AppEntry) -> Unit = { app -> act.vault.removeFromFolder(id, app.key) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalIconChanger provides { app: AppEntry -> act.changeIcon(app) }) {
+        FolderBody(id, apps, open, remove, onClose, onAdd)
+    }
+}
+
+@Composable
+private fun FolderBody(
+    id: FolderId,
+    apps: List<AppEntry>,
+    open: (AppEntry) -> Unit,
+    remove: (AppEntry) -> Unit,
+    onClose: () -> Unit,
+    onAdd: () -> Unit,
+) {
     when (id) {
         FolderId.TECHNOMANCY -> HoloWindow(apps, open, remove, onClose, onAdd)
         FolderId.WEAVE -> WeaveSpiral(apps, open, remove, onClose, onAdd)
@@ -103,7 +120,15 @@ private fun FolderApp(
             holo = holo,
             flicker = flicker,
         )
+        val changeIcon = LocalIconChanger.current
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("Change icon") },
+                onClick = {
+                    menu = false
+                    changeIcon(app)
+                },
+            )
             DropdownMenuItem(
                 text = { Text("Take out of $folderTitle") },
                 onClick = {

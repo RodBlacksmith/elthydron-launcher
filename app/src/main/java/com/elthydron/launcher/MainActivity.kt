@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,14 @@ class MainActivity : ComponentActivity() {
     private class PendingWidget(val appWidgetId: Int, val info: AppWidgetProviderInfo)
 
     private var pendingWidget: PendingWidget? = null
+
+    /** Which app's icon the gallery picker is choosing for. */
+    private var iconTarget: String? = null
+    private val pickIcon = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val key = iconTarget
+        iconTarget = null
+        if (uri != null && key != null) setCustomIcon(key, uri)
+    }
 
     /** Goes up by one every time Home is pressed while we're already home. */
     var homeEvents by mutableIntStateOf(0)
@@ -156,7 +165,7 @@ class MainActivity : ComponentActivity() {
 
     fun reloadApps() {
         lifecycleScope.launch {
-            apps.reload(vault.state.iconPack)
+            apps.reload(vault.state.iconPack, vault.state.customIcons)
             vault.seedPaths(apps.apps)
         }
     }
@@ -171,6 +180,66 @@ class MainActivity : ComponentActivity() {
     }
 
     fun launch(entry: AppEntry) = apps.launch(entry)
+
+    // ---- Your own icons --------------------------------------------------------------
+
+    fun changeIcon(app: AppEntry) {
+        iconTarget = app.key
+        try {
+            pickIcon.launch("image/*")
+        } catch (e: Exception) {
+            iconTarget = null
+            toast("Couldn't open the gallery")
+        }
+    }
+
+    fun resetIcon(app: AppEntry) {
+        vault.state.customIcons[app.key]?.let { File(it).delete() }
+        vault.clearCustomIcon(app.key)
+        reloadApps()
+    }
+
+    /** Crops the picture to a square, shrinks it to icon size and keeps it. */
+    private fun setCustomIcon(key: String, uri: Uri) {
+        lifecycleScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                try {
+                    val src = if (Build.VERSION.SDK_INT >= 28) {
+                        android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(contentResolver, uri)
+                        ) { decoder, info, _ ->
+                            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                            val longest = maxOf(info.size.width, info.size.height)
+                            if (longest > 1024) decoder.setTargetSampleSize(longest / 1024)
+                        }
+                    } else {
+                        contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    }
+                    if (src == null) {
+                        null
+                    } else {
+                        val side = minOf(src.width, src.height)
+                        val square = android.graphics.Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+                        val icon = android.graphics.Bitmap.createScaledBitmap(square, 256, 256, true)
+                        val dir = File(filesDir, "icons")
+                        dir.mkdirs()
+                        val file = File(dir, "icon_${System.currentTimeMillis()}.png")
+                        file.outputStream().use { icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                        file.absolutePath
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (path == null) {
+                toast("Couldn't read that picture")
+                return@launch
+            }
+            vault.state.customIcons[key]?.let { File(it).delete() }
+            vault.setCustomIcon(key, path)
+            reloadApps()
+        }
+    }
 
     // ---- The Hearth picture --------------------------------------------------------
 

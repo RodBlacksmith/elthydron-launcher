@@ -60,16 +60,16 @@ class AppRepository(private val context: Context) {
 
     private var callback: LauncherApps.Callback? = null
 
-    /** [iconPack] is a package name, or "" for original icons. */
-    suspend fun reload(iconPack: String) {
-        val list = withContext(Dispatchers.Default) { loadAll(iconPack) }
+    /** [iconPack] is a package name, or "" for original icons; [custom] maps app keys to your own pictures. */
+    suspend fun reload(iconPack: String, custom: Map<String, String> = emptyMap()) {
+        val list = withContext(Dispatchers.Default) { loadAll(iconPack, custom) }
         apps = list
         byKey = list.associateBy { it.key }
         loaded = true
     }
 
     @Suppress("DEPRECATION")
-    private fun loadAll(iconPack: String): List<AppEntry> {
+    private fun loadAll(iconPack: String, custom: Map<String, String>): List<AppEntry> {
         val pm = context.packageManager
         val pack = if (iconPack.isEmpty()) null else IconPackLoader(context, iconPack).takeIf { it.isValid }
         val out = ArrayList<AppEntry>()
@@ -83,7 +83,8 @@ class AppRepository(private val context: Context) {
             for (info in activities) {
                 val cn = info.componentName
                 if (cn.packageName == context.packageName) continue
-                val icon = try {
+                val own = customIcon(custom["${cn.packageName}/${cn.className}#$serial"])
+                val icon = own ?: try {
                     val themed = pack?.themed(cn)
                     val framed = if (pack != null && themed == null) pack.framed(info.getIcon(0), iconPx, cn.packageName) else null
                     val drawable = when {
@@ -100,13 +101,24 @@ class AppRepository(private val context: Context) {
                     (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0
                 out += AppEntry(info.label.toString(), cn.packageName, cn.className, user, serial, icon, game)
             }
-            out += pinnedShortcuts(user, serial)
+            out += pinnedShortcuts(user, serial, custom)
         }
         out.sortBy { sortKey(it.label) }
         return out
     }
 
-    private fun pinnedShortcuts(user: UserHandle, serial: Long): List<AppEntry> {
+    private fun customIcon(path: String?): ImageBitmap? {
+        if (path.isNullOrEmpty()) return null
+        return try {
+            android.graphics.BitmapFactory.decodeFile(path)
+                ?.let { android.graphics.Bitmap.createScaledBitmap(it, iconPx, iconPx, true) }
+                ?.asImageBitmap()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun pinnedShortcuts(user: UserHandle, serial: Long, custom: Map<String, String>): List<AppEntry> {
         if (Build.VERSION.SDK_INT < 25) return emptyList()
         return try {
             if (!launcherApps.hasShortcutHostPermission()) return emptyList()
@@ -116,7 +128,9 @@ class AppRepository(private val context: Context) {
                 val drawable = launcherApps.getShortcutIconDrawable(si, context.resources.displayMetrics.densityDpi)
                     ?: return@mapNotNull null
                 val label = (si.shortLabel ?: si.longLabel ?: si.`package`).toString()
-                AppEntry(label, si.`package`, "", user, serial, drawable.toBitmap(iconPx, iconPx).asImageBitmap(), false, si.id)
+                val icon = customIcon(custom["sc:${si.`package`}/${si.id}#$serial"])
+                    ?: drawable.toBitmap(iconPx, iconPx).asImageBitmap()
+                AppEntry(label, si.`package`, "", user, serial, icon, false, si.id)
             }
         } catch (e: Exception) {
             emptyList()

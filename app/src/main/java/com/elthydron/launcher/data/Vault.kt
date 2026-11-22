@@ -37,6 +37,8 @@ data class VaultState(
     val heroName: String = "Rod",
     val theme: ThemeId = ThemeId.FAEDHROS,
     val observatory: List<WatchWidget> = emptyList(),
+    /** Your own icons: app key → picture file. */
+    val customIcons: Map<String, String> = emptyMap(),
 )
 
 /** Your choices: Hearth paths, folder contents, Hearth picture and a few settings. */
@@ -107,6 +109,9 @@ class Vault private constructor(context: Context) {
     fun setHeroName(name: String) = update { it.copy(heroName = name) }
     fun setTheme(theme: ThemeId) = update { it.copy(theme = theme) }
 
+    fun setCustomIcon(key: String, path: String) = update { it.copy(customIcons = it.customIcons + (key to path)) }
+    fun clearCustomIcon(key: String) = update { it.copy(customIcons = it.customIcons - key) }
+
     // ---- The Observatory -----------------------------------------------------------
 
     fun addWatch(id: Int, heightDp: Int) = update { s ->
@@ -160,6 +165,9 @@ class Vault private constructor(context: Context) {
         val watch = JSONArray()
         for (w in s.observatory) watch.put(JSONObject().put("id", w.id).put("h", w.heightDp))
         o.put("observatory", watch)
+        val icons = JSONObject()
+        for ((k, v) in s.customIcons) icons.put(k, v)
+        o.put("customIcons", icons)
         return o
     }
 
@@ -175,7 +183,19 @@ class Vault private constructor(context: Context) {
         heroName = o.optString("heroName", "Rod").ifBlank { "Rod" },
         theme = ThemeId.values().firstOrNull { it.name == o.optString("theme") } ?: ThemeId.FAEDHROS,
         observatory = watchFromJson(o.optJSONArray("observatory")),
+        customIcons = iconsFromJson(o.optJSONObject("customIcons")),
     )
+
+    private fun iconsFromJson(o: JSONObject?): Map<String, String> {
+        if (o == null) return emptyMap()
+        val out = HashMap<String, String>()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            out[k] = o.optString(k)
+        }
+        return out
+    }
 
     private fun watchFromJson(arr: JSONArray?): List<WatchWidget> {
         if (arr == null) return emptyList()
