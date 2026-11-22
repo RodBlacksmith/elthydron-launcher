@@ -3,9 +3,12 @@ package com.elthydron.launcher.data
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -22,6 +25,7 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** An app, or a web shortcut pinned from Chrome ("Add to Home screen"). */
 class AppEntry(
     val label: String,
     val pkg: String,
@@ -29,35 +33,42 @@ class AppEntry(
     val user: UserHandle,
     val userSerial: Long,
     val icon: ImageBitmap,
+    val isGame: Boolean,
+    val shortcutId: String = "",
 ) {
-    val key: String get() = keyOf(pkg, cls, userSerial)
-
-    companion object {
-        fun keyOf(pkg: String, cls: String, serial: Long) = "$pkg/$cls#$serial"
-    }
+    val isShortcut: Boolean get() = shortcutId.isNotEmpty()
+    val key: String
+        get() = if (isShortcut) "sc:$pkg/$shortcutId#$userSerial" else "$pkg/$cls#$userSerial"
 }
 
-/** Every launchable app on the phone (including dual apps / work profile), with icons. */
+/** Every launchable app on the phone (dual apps and work profile included), with icons. */
 class AppRepository(private val context: Context) {
 
     private val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
     private val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
-    private val iconPx = (56 * context.resources.displayMetrics.density).toInt()
+    private val density = context.resources.displayMetrics.density
+    private val iconPx = (56 * density).toInt()
 
     var apps by mutableStateOf<List<AppEntry>>(emptyList())
         private set
 
-    private var byKey by mutableStateOf<Map<String, AppEntry>>(emptyMap())
+    var byKey by mutableStateOf<Map<String, AppEntry>>(emptyMap())
+        private set
+
+    var loaded by mutableStateOf(false)
+        private set
 
     private var callback: LauncherApps.Callback? = null
 
-    /** Reloads every app. [iconPack] is a package name, or "" for original icons. */
+    /** [iconPack] is a package name, or "" for original icons. */
     suspend fun reload(iconPack: String) {
         val list = withContext(Dispatchers.Default) { loadAll(iconPack) }
         apps = list
         byKey = list.associateBy { it.key }
+        loaded = true
     }
 
+    @Suppress("DEPRECATION")
     private fun loadAll(iconPack: String): List<AppEntry> {
         val pm = context.packageManager
         val pack = if (iconPack.isEmpty()) null else IconPackLoader(context, iconPack).takeIf { it.isValid }
@@ -84,45 +95,71 @@ class AppRepository(private val context: Context) {
                 } catch (e: Exception) {
                     continue
                 }
-                out += AppEntry(info.label.toString(), cn.packageName, cn.className, user, serial, icon)
+                val appInfo = info.applicationInfo
+                val game = appInfo.category == ApplicationInfo.CATEGORY_GAME ||
+                    (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+                out += AppEntry(info.label.toString(), cn.packageName, cn.className, user, serial, icon, game)
             }
+            out += pinnedShortcuts(user, serial)
         }
-        out.sortBy { it.label.lowercase() }
+        out.sortBy { sortKey(it.label) }
         return out
     }
 
-    fun find(pkg: String, cls: String, userSerial: Long): AppEntry? = byKey[AppEntry.keyOf(pkg, cls, userSerial)]
+    private fun pinnedShortcuts(user: UserHandle, serial: Long): List<AppEntry> {
+        if (Build.VERSION.SDK_INT < 25) return emptyList()
+        return try {
+            if (!launcherApps.hasShortcutHostPermission()) return emptyList()
+            val query = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            val found: List<ShortcutInfo> = launcherApps.getShortcuts(query, user) ?: emptyList()
+            found.mapNotNull { si ->
+                val drawable = launcherApps.getShortcutIconDrawable(si, context.resources.displayMetrics.densityDpi)
+                    ?: return@mapNotNull null
+                val label = (si.shortLabel ?: si.longLabel ?: si.`package`).toString()
+                AppEntry(label, si.`package`, "", user, serial, drawable.toBitmap(iconPx, iconPx).asImageBitmap(), false, si.id)
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun find(key: String): AppEntry? = byKey[key]
 
     private fun userFor(serial: Long): UserHandle =
         userManager.getUserForSerialNumber(serial) ?: Process.myUserHandle()
 
-    fun launch(entry: AppEntry) = launch(entry.pkg, entry.cls, entry.userSerial)
-
-    fun launch(pkg: String, cls: String, userSerial: Long) {
+    fun launch(entry: AppEntry) {
         try {
-            launcherApps.startMainActivity(ComponentName(pkg, cls), userFor(userSerial), null, null)
+            if (entry.isShortcut) {
+                if (Build.VERSION.SDK_INT >= 25) {
+                    launcherApps.startShortcut(entry.pkg, entry.shortcutId, null, null, entry.user)
+                }
+            } else {
+                launcherApps.startMainActivity(ComponentName(entry.pkg, entry.cls), entry.user, null, null)
+            }
         } catch (e: Exception) {
-            val fallback = context.packageManager.getLaunchIntentForPackage(pkg)
+            val fallback = context.packageManager.getLaunchIntentForPackage(entry.pkg)
             if (fallback != null) {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     context.startActivity(fallback)
                 } catch (e2: Exception) {
-                    toast("Couldn't open that app")
+                    toast("Couldn't open ${entry.label}")
                 }
             } else {
-                toast("That app seems to be gone")
+                toast("Couldn't open ${entry.label}")
             }
         }
     }
 
-    fun appInfo(pkg: String, cls: String, userSerial: Long) {
+    fun appInfo(entry: AppEntry) {
         try {
-            launcherApps.startAppDetailsActivity(ComponentName(pkg, cls), userFor(userSerial), null, null)
+            if (entry.isShortcut) throw IllegalStateException()
+            launcherApps.startAppDetailsActivity(ComponentName(entry.pkg, entry.cls), entry.user, null, null)
         } catch (e: Exception) {
             try {
                 context.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${entry.pkg}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             } catch (e2: Exception) {
@@ -131,17 +168,33 @@ class AppRepository(private val context: Context) {
         }
     }
 
-    fun uninstall(pkg: String) {
+    /** Uninstalls an app, or unpins a web shortcut. */
+    fun remove(entry: AppEntry) {
+        if (entry.isShortcut) {
+            if (Build.VERSION.SDK_INT < 25) return
+            try {
+                val query = LauncherApps.ShortcutQuery()
+                    .setPackage(entry.pkg)
+                    .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                val keep = (launcherApps.getShortcuts(query, entry.user) ?: emptyList())
+                    .map { it.id }
+                    .filter { it != entry.shortcutId }
+                launcherApps.pinShortcuts(entry.pkg, keep, entry.user)
+            } catch (e: Exception) {
+                toast("Couldn't remove that shortcut")
+            }
+            return
+        }
         try {
             context.startActivity(
-                Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                Intent(Intent.ACTION_DELETE, Uri.parse("package:${entry.pkg}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Exception) {
             toast("Couldn't start the uninstall")
         }
     }
 
-    /** Calls [onChange] whenever apps are installed, removed or updated. */
+    /** Calls [onChange] whenever apps or pinned shortcuts change. */
     fun listen(onChange: () -> Unit) {
         val cb = object : LauncherApps.Callback() {
             override fun onPackageRemoved(packageName: String, user: UserHandle) {
@@ -163,6 +216,10 @@ class AppRepository(private val context: Context) {
             override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
                 onChange()
             }
+
+            override fun onShortcutsChanged(packageName: String, shortcuts: List<ShortcutInfo>, user: UserHandle) {
+                onChange()
+            }
         }
         callback = cb
         launcherApps.registerCallback(cb, Handler(Looper.getMainLooper()))
@@ -174,4 +231,11 @@ class AppRepository(private val context: Context) {
     }
 
     private fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        /** Lower-case, accents removed, so "Échos" sorts with E. */
+        fun sortKey(label: String): String =
+            java.text.Normalizer.normalize(label.lowercase(), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "")
+    }
 }

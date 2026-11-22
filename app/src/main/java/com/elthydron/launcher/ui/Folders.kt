@@ -1,0 +1,424 @@
+package com.elthydron.launcher.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.elthydron.launcher.MainActivity
+import com.elthydron.launcher.data.AppEntry
+import com.elthydron.launcher.data.FolderId
+import com.elthydron.launcher.ui.theme.LocalFonts
+import com.elthydron.launcher.ui.theme.LocalPalette
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+@Composable
+fun FolderOverlay(act: MainActivity, id: FolderId, onClose: () -> Unit, onAdd: () -> Unit) {
+    val apps = act.vault.folderApps(id, act.apps.apps)
+    val open: (AppEntry) -> Unit = { app ->
+        act.launch(app)
+        onClose()
+    }
+    val remove: (AppEntry) -> Unit = { app -> act.vault.removeFromFolder(id, app.key) }
+    when (id) {
+        FolderId.TECHNOMANCY -> HoloWindow(apps, open, remove, onClose, onAdd)
+        FolderId.WEAVE -> WeaveSpiral(apps, open, remove, onClose, onAdd)
+        FolderId.MULTITUDE -> MultitudeGathering(apps, open, remove, onClose, onAdd)
+    }
+}
+
+/** An app inside a folder; long-press offers to take it out. */
+@Composable
+private fun FolderApp(
+    app: AppEntry,
+    labelColor: Color,
+    labelFont: FontFamily,
+    folderTitle: String,
+    onOpen: (AppEntry) -> Unit,
+    onRemove: (AppEntry) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        AppIcon(app, labelColor, labelFont, onClick = { onOpen(app) }, onLongClick = { menu = true })
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("Take out of $folderTitle") },
+                onClick = {
+                    menu = false
+                    onRemove(app)
+                },
+            )
+        }
+    }
+}
+
+// ---- Technomancy: a holo window that projects open ---------------------------------
+
+@Composable
+private fun HoloWindow(
+    apps: List<AppEntry>,
+    onOpen: (AppEntry) -> Unit,
+    onRemove: (AppEntry) -> Unit,
+    onClose: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val fonts = LocalFonts.current
+    val holo = p.holo
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
+    val flicker by rememberInfiniteTransition(label = "holo").animateFloat(
+        initialValue = 0.86f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(110), RepeatMode.Reverse),
+        label = "flicker",
+    )
+    val shape = RoundedCornerShape(6.dp)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f * appear.value))
+            .pointerInput(Unit) { detectTapGestures { onClose() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(316.dp)
+                .graphicsLayer {
+                    val v = appear.value
+                    scaleY = 0.02f + 0.98f * v
+                    scaleX = 0.85f + 0.15f * v
+                    alpha = v * flicker
+                }
+                .pointerInput(Unit) { detectTapGestures { } }
+                .background(holo.copy(alpha = 0.10f), shape)
+                .border(1.dp, holo.copy(alpha = 0.75f), shape)
+                .drawBehind {
+                    // Scanlines.
+                    val step = 4.dp.toPx()
+                    var y = 0f
+                    while (y < size.height) {
+                        drawLine(holo.copy(alpha = 0.07f), Offset(0f, y), Offset(size.width, y), 1f)
+                        y += step
+                    }
+                    // Corner brackets.
+                    val len = 16.dp.toPx()
+                    val w = 2.5.dp.toPx()
+                    val c = holo
+                    drawLine(c, Offset(0f, 0f), Offset(len, 0f), w)
+                    drawLine(c, Offset(0f, 0f), Offset(0f, len), w)
+                    drawLine(c, Offset(size.width, 0f), Offset(size.width - len, 0f), w)
+                    drawLine(c, Offset(size.width, 0f), Offset(size.width, len), w)
+                    drawLine(c, Offset(0f, size.height), Offset(len, size.height), w)
+                    drawLine(c, Offset(0f, size.height), Offset(0f, size.height - len), w)
+                    drawLine(c, Offset(size.width, size.height), Offset(size.width - len, size.height), w)
+                    drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - len), w)
+                }
+                .padding(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "TECHNOMANCY",
+                    color = holo,
+                    fontFamily = fonts.tech,
+                    fontSize = 18.sp,
+                    letterSpacing = 3.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "✕",
+                    color = holo,
+                    fontFamily = FontFamily.Default,
+                    modifier = Modifier.clickable(onClick = onClose).padding(6.dp),
+                )
+            }
+            Text(
+                "${apps.size} LINKED · VARXARION RELAY",
+                color = holo.copy(alpha = 0.65f),
+                fontFamily = fonts.tech,
+                fontSize = 11.sp,
+                letterSpacing = 1.5.sp,
+            )
+            Spacer(Modifier.height(14.dp))
+            if (apps.isEmpty()) {
+                Text("NO DEVICES LINKED", color = holo.copy(alpha = 0.7f), fontFamily = fonts.tech, fontSize = 13.sp)
+            }
+            for (row in apps.chunked(3)) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (app in row) key(app.key) {
+                        FolderApp(app, holo, fonts.tech, "Technomancy", onOpen, onRemove, Modifier.weight(1f))
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "+ LINK AN APP",
+                color = holo,
+                fontFamily = fonts.tech,
+                fontSize = 12.sp,
+                letterSpacing = 2.sp,
+                modifier = Modifier.clickable(onClick = onAdd).padding(vertical = 6.dp),
+            )
+        }
+    }
+}
+
+// ---- The Weave: icons unwind from the centre along a spiral ------------------------
+
+@Composable
+private fun WeaveSpiral(
+    apps: List<AppEntry>,
+    onOpen: (AppEntry) -> Unit,
+    onRemove: (AppEntry) -> Unit,
+    onClose: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val fonts = LocalFonts.current
+    val density = LocalDensity.current
+    val t = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { t.animateTo(1f, tween(1300, easing = FastOutSlowInEasing)) }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f * t.value))
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+    ) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val cx = w / 2f
+        val cy = h * 0.52f
+        val rMax = min(w, h) * 0.44f
+        val r0 = with(density) { 58.dp.toPx() }
+        val n = max(apps.size, 1)
+        val thetaMax = (n * 1.05f).coerceIn(2.2f * PI.toFloat(), 4.2f * PI.toFloat())
+        val progress = t.value
+
+        // The spiral at angle θ, unwound by the animation's progress.
+        fun radiusAt(theta: Float): Float = (r0 + (rMax - r0) * theta / thetaMax) * progress
+        fun point(theta: Float): Offset {
+            val r = radiusAt(theta)
+            val a = theta - PI.toFloat() / 2f
+            return Offset(cx + r * cos(a), cy + r * sin(a))
+        }
+
+        Canvas(Modifier.fillMaxSize()) {
+            val path = Path()
+            path.moveTo(cx, cy)
+            val end = thetaMax * progress
+            var th = 0f
+            while (th <= end) {
+                val pt = point(th)
+                path.lineTo(pt.x, pt.y)
+                th += 0.04f
+            }
+            drawPath(path, p.accent.copy(alpha = 0.55f), style = Stroke(width = 1.6.dp.toPx()))
+            // A second, fainter thread half a turn behind: the weave.
+            val path2 = Path()
+            path2.moveTo(cx, cy)
+            th = 0f
+            while (th <= end) {
+                val r = radiusAt(th) * 0.92f
+                val a = th + PI.toFloat() / 2f
+                path2.lineTo(cx + r * cos(a), cy + r * sin(a))
+                th += 0.04f
+            }
+            drawPath(path2, p.accent2.copy(alpha = 0.35f), style = Stroke(width = 1.dp.toPx()))
+            drawCircle(p.accent, 4.dp.toPx() * progress, Offset(cx, cy))
+        }
+
+        Text(
+            "The Weave",
+            color = p.accent,
+            fontFamily = fonts.lore,
+            fontSize = 34.sp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 28.dp)
+                .alpha(progress),
+        )
+
+        val iconW = with(density) { 76.dp.toPx() }
+        val iconH = with(density) { 80.dp.toPx() }
+        apps.forEachIndexed { i, app ->
+            key(app.key) {
+                val pos = point(thetaMax * (i + 1) / n * progress)
+                FolderApp(
+                    app, p.text, fonts.lore, "The Weave", onOpen, onRemove,
+                    Modifier
+                        .offset { IntOffset((pos.x - iconW / 2).roundToInt(), (pos.y - iconH / 2).roundToInt()) }
+                        .alpha(progress),
+                )
+            }
+        }
+
+        if (apps.isEmpty()) {
+            DimText("No threads yet.", Modifier.align(Alignment.Center))
+        }
+        Text(
+            "+ weave in an app",
+            color = p.accent,
+            fontFamily = fonts.lore,
+            fontSize = 16.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp)
+                .alpha(progress)
+                .clickable(onClick = onAdd)
+                .padding(8.dp),
+        )
+    }
+}
+
+// ---- The Multitude: a crowd gathers from every edge ---------------------------------
+
+@Composable
+private fun MultitudeGathering(
+    apps: List<AppEntry>,
+    onOpen: (AppEntry) -> Unit,
+    onRemove: (AppEntry) -> Unit,
+    onClose: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val fonts = LocalFonts.current
+    val density = LocalDensity.current
+    val t = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { t.animateTo(1f, tween(1100, easing = FastOutSlowInEasing)) }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f * min(1f, t.value * 2f)))
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+    ) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val cols = 4
+        val cellW = with(density) { 84.dp.toPx() }
+        val cellH = with(density) { 92.dp.toPx() }
+        val rows = ceil(apps.size / cols.toFloat()).toInt().coerceAtLeast(1)
+        val gridW = cellW * cols
+        val gridH = cellH * rows
+        val left = (w - gridW) / 2f
+        val top = max(with(density) { 150.dp.toPx() }, (h - gridH) / 2f)
+        val far = sqrt(w * w + h * h)
+        val iconW = with(density) { 76.dp.toPx() }
+
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 28.dp)
+                .alpha(min(1f, t.value * 1.5f)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("The Multitude", color = p.accent2, fontFamily = fonts.lore, fontSize = 34.sp)
+            DimText(if (apps.size == 1) "1 world for your days off" else "${apps.size} worlds for your days off")
+        }
+
+        apps.forEachIndexed { i, app ->
+            key(app.key) {
+                val col = i % cols
+                val row = i / cols
+                val tx = left + col * cellW + (cellW - iconW) / 2f
+                val ty = top + row * cellH
+                // Each arrives from its own direction, a moment after the one before.
+                val angle = i * 2.39996f
+                val sx = w / 2f + far * cos(angle) - iconW / 2f
+                val sy = h / 2f + far * sin(angle)
+                val local = ((t.value * 1.6f) - i * 0.035f).coerceIn(0f, 1f)
+                val e = easeOutBack(local)
+                FolderApp(
+                    app, p.text, fonts.lore, "The Multitude", onOpen, onRemove,
+                    Modifier.offset {
+                        IntOffset((sx + (tx - sx) * e).roundToInt(), (sy + (ty - sy) * e).roundToInt())
+                    },
+                )
+            }
+        }
+
+        if (apps.isEmpty()) {
+            DimText("No games found yet. Games join on their own when installed.", Modifier.align(Alignment.Center).padding(24.dp))
+        }
+        Text(
+            "+ add a world",
+            color = p.accent2,
+            fontFamily = fonts.lore,
+            fontSize = 16.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp)
+                .clickable(onClick = onAdd)
+                .padding(8.dp),
+        )
+    }
+}
+
+private fun easeOutBack(x: Float): Float {
+    val c1 = 1.70158f
+    val c3 = c1 + 1f
+    val u = x - 1f
+    return 1f + c3 * u * u * u + c1 * u * u
+}

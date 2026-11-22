@@ -1,14 +1,15 @@
 package com.elthydron.launcher
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.role.RoleManager
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -20,14 +21,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.elthydron.launcher.data.AppEntry
 import com.elthydron.launcher.data.AppRepository
-import com.elthydron.launcher.data.GridItem
-import com.elthydron.launcher.data.ItemKind
-import com.elthydron.launcher.data.LauncherStore
-import com.elthydron.launcher.data.PageStyle
-import com.elthydron.launcher.ui.HomeScreen
+import com.elthydron.launcher.data.Vault
+import com.elthydron.launcher.data.VyrStore
+import com.elthydron.launcher.elth.Body
+import com.elthydron.launcher.elth.CalendarReader
+import com.elthydron.launcher.elth.DayEvent
+import com.elthydron.launcher.elth.FaceScan
+import com.elthydron.launcher.elth.Faces
+import com.elthydron.launcher.elth.RavenListener
+import com.elthydron.launcher.elth.Reminders
+import com.elthydron.launcher.ui.Root
 import com.elthydron.launcher.ui.theme.ElthTheme
-import com.elthydron.launcher.widgets.WidgetHostManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,26 +41,35 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
 
-    lateinit var store: LauncherStore
+    lateinit var vault: Vault
+        private set
+    lateinit var vyr: VyrStore
         private set
     lateinit var apps: AppRepository
         private set
-    lateinit var widgets: WidgetHostManager
+    lateinit var body: Body
         private set
 
-    /** Goes up by one every time the Home button is pressed while we're already home. */
+    /** Goes up by one every time Home is pressed while we're already home. */
     var homeEvents by mutableIntStateOf(0)
         private set
 
     var isDefaultHome by mutableStateOf(true)
         private set
-
-    /** Last measured grid cell size in pixels, used to size new widgets. */
-    var cellSizePx: Pair<Float, Float> = 200f to 200f
-
-    private class PendingWidget(val appWidgetId: Int, val pageId: Long, val info: AppWidgetProviderInfo)
-
-    private var pending: PendingWidget? = null
+    var events by mutableStateOf<List<DayEvent>>(emptyList())
+        private set
+    var nextAlarm by mutableStateOf<Long?>(null)
+        private set
+    var ravensEnabled by mutableStateOf(false)
+        private set
+    var calendarAllowed by mutableStateOf(false)
+        private set
+    var stepsAllowed by mutableStateOf(false)
+        private set
+    var batteryFree by mutableStateOf(false)
+        private set
+    var hearthScan by mutableStateOf<FaceScan?>(null)
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,37 +77,34 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        store = LauncherStore(this)
+        vault = Vault.get(this)
+        vyr = VyrStore.get(this)
         apps = AppRepository(this)
-        widgets = WidgetHostManager(this)
+        body = Body(this)
 
+        Reminders.ensureChannel(this)
+        Reminders.rescheduleAll(this)
         apps.listen { reloadApps() }
         reloadApps()
+        body.watchSleep()
+        scanHearth()
 
         setContent {
-            ElthTheme(store.state.theme) {
-                HomeScreen(this@MainActivity, homeEvents)
+            ElthTheme(vault.state.theme) {
+                Root(this@MainActivity, homeEvents)
             }
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        widgets.startListening()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        widgets.stopListening()
-    }
-
     override fun onResume() {
         super.onResume()
-        isDefaultHome = checkDefaultHome()
+        refresh()
     }
 
     override fun onDestroy() {
         apps.stopListening()
+        body.stopSteps()
+        body.stopWatchingSleep()
         super.onDestroy()
     }
 
@@ -101,12 +113,30 @@ class MainActivity : ComponentActivity() {
         if (intent.action == Intent.ACTION_MAIN) homeEvents++
     }
 
+    /** Re-reads everything that can change while we're away: calendar, alarm, permissions. */
+    fun refresh() {
+        isDefaultHome = checkDefaultHome()
+        ravensEnabled = RavenListener.isEnabled(this)
+        calendarAllowed = CalendarReader.hasPermission(this)
+        stepsAllowed = body.hasStepPermission()
+        batteryFree = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+        if (stepsAllowed) body.startSteps()
+        val am = getSystemService(ALARM_SERVICE) as AlarmManager
+        nextAlarm = am.nextAlarmClock?.triggerTime
+        lifecycleScope.launch {
+            events = withContext(Dispatchers.IO) { CalendarReader.upcoming(this@MainActivity) }
+        }
+    }
+
     fun reloadApps() {
-        lifecycleScope.launch { apps.reload(store.state.iconPack) }
+        lifecycleScope.launch {
+            apps.reload(vault.state.iconPack)
+            vault.seedPaths(apps.apps)
+        }
     }
 
     fun setIconPack(pkg: String) {
-        store.setIconPack(pkg)
+        vault.setIconPack(pkg)
         reloadApps()
     }
 
@@ -114,46 +144,45 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
-    // ---- Adding and removing things ----------------------------------------------------
+    fun launch(entry: AppEntry) = apps.launch(entry)
 
-    fun addApp(pageId: Long, pkg: String, cls: String, userSerial: Long) {
-        val s = store.state
-        val page = s.pages.firstOrNull { it.id == pageId } ?: return
-        val w = if (page.style == PageStyle.TEXT) minOf(3, s.columns) else 1
-        val ok = store.addItem(pageId, w, 1) { id, c, r ->
-            GridItem(id, ItemKind.APP, c, r, w, 1, pkg = pkg, cls = cls, userSerial = userSerial)
-        }
-        if (!ok) toast("No room left on this page")
-    }
+    // ---- The Hearth picture --------------------------------------------------------
 
-    fun addClock(pageId: Long) {
-        val w = minOf(5, store.state.columns)
-        val ok = store.addItem(pageId, w, 2) { id, c, r -> GridItem(id, ItemKind.ELTH_CLOCK, c, r, w, 2) }
-        if (!ok) toast("No room left on this page")
-    }
-
-    /** Copies the chosen picture (GIFs included) into the launcher's own storage and frames it. */
-    fun addPictureFrame(pageId: Long, uri: Uri) {
+    /** Copies the chosen picture (GIFs included) into the launcher's own storage. */
+    fun setHearthPicture(uri: Uri) {
         lifecycleScope.launch {
             val path = withContext(Dispatchers.IO) { copyPicture(uri) }
             if (path == null) {
                 toast("Couldn't read that picture")
                 return@launch
             }
-            val build = { w: Int, h: Int ->
-                store.addItem(pageId, w, h) { id, c, r ->
-                    GridItem(id, ItemKind.PHOTO_FRAME, c, r, w, h, extra = path)
-                }
-            }
-            if (!build(2, 3) && !build(2, 2) && !build(1, 1)) {
-                File(path).delete()
-                toast("No room left on this page")
-            }
+            val old = vault.state.hearthPicture
+            vault.setHearthPicture(path)
+            if (old.isNotEmpty() && old != path) File(old).delete()
+            scanHearth()
+        }
+    }
+
+    fun removeHearthPicture() {
+        val old = vault.state.hearthPicture
+        vault.setHearthPicture("")
+        if (old.isNotEmpty()) File(old).delete()
+        hearthScan = null
+    }
+
+    private fun scanHearth() {
+        val path = vault.state.hearthPicture
+        if (path.isEmpty()) {
+            hearthScan = null
+            return
+        }
+        lifecycleScope.launch {
+            hearthScan = withContext(Dispatchers.Default) { Faces.scan(path) }
         }
     }
 
     private fun copyPicture(uri: Uri): String? = try {
-        val dir = File(filesDir, "frames")
+        val dir = File(filesDir, "hearth")
         dir.mkdirs()
         val ext = when (contentResolver.getType(uri)) {
             "image/gif" -> "gif"
@@ -161,7 +190,7 @@ class MainActivity : ComponentActivity() {
             "image/webp" -> "webp"
             else -> "jpg"
         }
-        val file = File(dir, "frame_${System.currentTimeMillis()}.$ext")
+        val file = File(dir, "hearth_${System.currentTimeMillis()}.$ext")
         val input = contentResolver.openInputStream(uri)
         if (input == null) {
             null
@@ -173,100 +202,73 @@ class MainActivity : ComponentActivity() {
         null
     }
 
-    private fun releaseItem(item: GridItem) {
-        when (item.kind) {
-            ItemKind.WIDGET -> widgets.delete(item.widgetId)
-            ItemKind.PHOTO_FRAME -> if (item.extra.isNotEmpty()) File(item.extra).delete()
-            else -> {}
-        }
+    // ---- Vyr -----------------------------------------------------------------------
+
+    fun addReminder(text: String, at: Long) {
+        val r = vyr.addReminder(text, at)
+        Reminders.schedule(this, r)
     }
 
-    fun removeItem(pageId: Long, itemId: Long) {
-        store.removeItem(pageId, itemId)?.let { releaseItem(it) }
+    fun deleteReminder(id: Long) {
+        Reminders.cancel(this, id)
+        vyr.deleteReminder(id)
     }
 
-    fun deletePage(pageId: Long) {
-        val removed = store.removePage(pageId) ?: return
-        removed.items.forEach { releaseItem(it) }
-    }
-
-    // ---- Adding an Android widget: bind → (configure) → place ------------------------
-
-    @Suppress("DEPRECATION")
-    fun beginAddWidget(info: AppWidgetProviderInfo, pageId: Long) {
-        val id = widgets.host.allocateAppWidgetId()
-        pending = PendingWidget(id, pageId, info)
-        val bound = try {
-            widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
-        } catch (e: Exception) {
-            false
-        }
-        if (bound) {
-            configureOrFinish()
-            return
-        }
-        // First time only: Android asks "Allow Elthydron to create widgets?"
-        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+    /** Opens Google Keep with the note already written; one tap there saves it. */
+    fun noteToKeep(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        val keep = Intent(send).setPackage(KEEP)
         try {
-            startActivityForResult(intent, REQ_BIND)
+            if (packageManager.resolveActivity(keep, 0) != null) {
+                startActivity(keep)
+            } else {
+                startActivity(Intent.createChooser(send, "Save the note in…"))
+            }
         } catch (e: Exception) {
-            cancelPending()
-            toast("This phone won't let me add that widget")
+            toast("Couldn't open Keep")
         }
     }
 
-    private fun configureOrFinish() {
-        val p = pending ?: return
-        val optional = Build.VERSION.SDK_INT >= 31 &&
-            (p.info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) != 0
-        if (p.info.configure != null && !optional) {
+    fun openNotificationAccess() {
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (e: Exception) {
+            toast("Open Settings → Notification access and allow Elthydron")
+        }
+    }
+
+    /** JOYUI/MIUI: let Elthydron start on its own, so Vyr keeps reading your mail. */
+    fun openAutostart() {
+        val miui = Intent().setComponent(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+        )
+        try {
+            startActivity(miui)
+        } catch (e: Exception) {
             try {
-                widgets.host.startAppWidgetConfigureActivityForResult(this, p.appWidgetId, 0, REQ_CONFIGURE, null)
-            } catch (e: Exception) {
-                finishAddWidget()
-            }
-        } else {
-            finishAddWidget()
-        }
-    }
-
-    private fun finishAddWidget() {
-        val p = pending ?: return
-        pending = null
-        val s = store.state
-        val (w, h) = widgets.defaultCells(p.info, cellSizePx.first, cellSizePx.second, s.columns, s.rows)
-        val ok = store.addItem(p.pageId, w, h) { id, c, r ->
-            GridItem(id, ItemKind.WIDGET, c, r, w, h, widgetId = p.appWidgetId)
-        }
-        if (!ok) {
-            widgets.delete(p.appWidgetId)
-            toast("No room for a $w×$h widget on this page")
-        }
-    }
-
-    private fun cancelPending() {
-        pending?.let { widgets.delete(it.appWidgetId) }
-        pending = null
-    }
-
-    @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQ_BIND -> if (resultCode == RESULT_OK) configureOrFinish() else cancelPending()
-            REQ_CONFIGURE -> if (resultCode == RESULT_OK) finishAddWidget() else cancelPending()
-            REQ_ROLE -> {
-                isDefaultHome = checkDefaultHome()
-                if (!isDefaultHome) openHomeSettings()
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (e2: Exception) {
+                toast("Open Settings → Apps → Elthydron → Autostart")
             }
         }
     }
 
-    // ---- Being the default home screen -------------------------------------------------
+    @SuppressLint("BatteryLife")
+    fun requestBatteryFreedom() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e2: Exception) {
+                toast("Open Settings → Battery → Elthydron → No restrictions")
+            }
+        }
+    }
+
+    // ---- Being the home screen -----------------------------------------------------
 
     @Suppress("DEPRECATION")
     private fun checkDefaultHome(): Boolean {
@@ -302,7 +304,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Swipe down on the home screen → notification shade. */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ROLE) {
+            isDefaultHome = checkDefaultHome()
+            if (!isDefaultHome) openHomeSettings()
+        }
+    }
+
+    /** Swipe down on the Hearth → notification shade. */
     @SuppressLint("WrongConstant")
     fun expandNotifications() {
         try {
@@ -313,8 +325,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val REQ_BIND = 4101
-        private const val REQ_CONFIGURE = 4102
         private const val REQ_ROLE = 4103
+        private const val KEEP = "com.google.android.keep"
     }
 }

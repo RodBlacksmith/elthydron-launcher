@@ -1,0 +1,399 @@
+package com.elthydron.launcher.data
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+
+data class Quest(val id: Long, val title: String, val xp: Int, val done: Boolean, val created: Long, val doneAt: Long = 0L)
+
+data class Reminder(val id: Long, val text: String, val at: Long, val fired: Boolean = false)
+
+enum class RavenTier { TOP, NORMAL, ASIDE }
+
+/** An email worth (or not worth) your time, read from a Gmail or Proton notification. */
+data class Raven(
+    val key: String,
+    val pkg: String,
+    val sender: String,
+    val subject: String,
+    val preview: String,
+    val posted: Long,
+    val tier: RavenTier,
+)
+
+enum class RuleAction { TOP, ASIDE }
+
+data class RavenRule(
+    val id: Long,
+    val from: String,
+    val subject: String,
+    val repliesOnly: Boolean,
+    val action: RuleAction,
+)
+
+data class Rest(val day: String, val minutes: Int)
+
+data class HeroStats(
+    val xp: Int = 0,
+    val stepsByDay: Map<String, Int> = emptyMap(),
+    val lastCounter: Float = -1f,
+    val journeySteps: Long = 0L,
+    val stepXpByDay: Map<String, Int> = emptyMap(),
+    val rests: List<Rest> = emptyList(),
+    val sleepStart: Long = 0L,
+)
+
+/** Levels: 100 XP to reach level 2, 200 more for level 3, 300 more for level 4… */
+object Levels {
+    data class Progress(val level: Int, val into: Int, val needed: Int)
+
+    fun of(xp: Int): Progress {
+        var level = 1
+        var floor = 0
+        var need = 100
+        while (xp >= floor + need) {
+            floor += need
+            level++
+            need = 100 * level
+        }
+        return Progress(level, xp - floor, need)
+    }
+}
+
+/** Everything Vyr keeps: quests, reminders, ravens and their rules, and the hero's progress. */
+class VyrStore private constructor(context: Context) {
+
+    private val prefs = context.getSharedPreferences("vyr", Context.MODE_PRIVATE)
+
+    var quests by mutableStateOf(loadList(K_QUESTS) { questFrom(it) })
+        private set
+    var reminders by mutableStateOf(loadList(K_REMINDERS) { reminderFrom(it) })
+        private set
+    var ravens by mutableStateOf(loadList(K_RAVENS) { ravenFrom(it) })
+        private set
+    var rules by mutableStateOf(loadRules())
+        private set
+    var hero by mutableStateOf(loadHero())
+        private set
+
+    private fun nextId(): Long {
+        val id = prefs.getLong("next_id", 1000L)
+        prefs.edit().putLong("next_id", id + 1).apply()
+        return id
+    }
+
+    // ---- Quests --------------------------------------------------------------------
+
+    fun addQuest(title: String, xp: Int = 10) {
+        quests = quests + Quest(nextId(), title, xp, false, System.currentTimeMillis())
+        saveQuests()
+    }
+
+    fun completeQuest(id: Long) {
+        val q = quests.firstOrNull { it.id == id } ?: return
+        if (q.done) return
+        quests = quests.map { if (it.id == id) it.copy(done = true, doneAt = System.currentTimeMillis()) else it }
+        saveQuests()
+        gainXp(q.xp)
+    }
+
+    fun deleteQuest(id: Long) {
+        quests = quests.filterNot { it.id == id }
+        saveQuests()
+    }
+
+    private fun saveQuests() {
+        // Finished quests are kept for a week, for the hero's weekly tally.
+        val weekAgo = System.currentTimeMillis() - 7L * DAY
+        quests = quests.filter { !it.done || it.doneAt > weekAgo }
+        saveList(K_QUESTS, quests) { questTo(it) }
+    }
+
+    // ---- Reminders -----------------------------------------------------------------
+
+    fun addReminder(text: String, at: Long): Reminder {
+        val r = Reminder(nextId(), text, at)
+        reminders = reminders + r
+        saveReminders()
+        return r
+    }
+
+    fun markFired(id: Long) {
+        reminders = reminders.map { if (it.id == id) it.copy(fired = true) else it }
+        saveReminders()
+    }
+
+    fun deleteReminder(id: Long) {
+        reminders = reminders.filterNot { it.id == id }
+        saveReminders()
+    }
+
+    private fun saveReminders() {
+        val dayAgo = System.currentTimeMillis() - DAY
+        reminders = reminders.filter { !it.fired || it.at > dayAgo }.sortedBy { it.at }
+        saveList(K_REMINDERS, reminders) { reminderTo(it) }
+    }
+
+    // ---- Ravens --------------------------------------------------------------------
+
+    fun upsertRaven(key: String, pkg: String, sender: String, subject: String, preview: String, posted: Long) {
+        val raven = Raven(key, pkg, sender, subject, preview, posted, classify(sender, subject))
+        val others = ravens.filterNot { it.key == key || (it.sender == sender && it.subject == subject) }
+        ravens = (listOf(raven) + others).sortedByDescending { it.posted }
+        saveRavens()
+    }
+
+    fun dismissRaven(key: String) {
+        ravens = ravens.filterNot { it.key == key }
+        saveRavens()
+    }
+
+    private fun saveRavens() {
+        val cutoff = System.currentTimeMillis() - 3L * DAY
+        ravens = ravens.filter { it.posted > cutoff }.take(60)
+        saveList(K_RAVENS, ravens) { ravenTo(it) }
+    }
+
+    fun classify(sender: String, subject: String): RavenTier {
+        val isReply = REPLY.containsMatchIn(subject)
+        for (r in rules) {
+            if (r.from.isBlank() && r.subject.isBlank()) continue
+            if (r.from.isNotBlank() && !sender.contains(r.from.trim(), ignoreCase = true)) continue
+            if (r.subject.isNotBlank() && !subject.contains(r.subject.trim(), ignoreCase = true)) continue
+            if (r.repliesOnly && !isReply) continue
+            return if (r.action == RuleAction.TOP) RavenTier.TOP else RavenTier.ASIDE
+        }
+        return RavenTier.NORMAL
+    }
+
+    fun addRule(from: String, subject: String, repliesOnly: Boolean, action: RuleAction) {
+        rules = rules + RavenRule(nextId(), from.trim(), subject.trim(), repliesOnly, action)
+        saveRules()
+    }
+
+    fun deleteRule(id: Long) {
+        rules = rules.filterNot { it.id == id }
+        saveRules()
+    }
+
+    private fun saveRules() {
+        saveList(K_RULES, rules) { ruleTo(it) }
+        // Re-sort the ravens already in, under the new rules.
+        ravens = ravens.map { it.copy(tier = classify(it.sender, it.subject)) }
+        saveRavens()
+    }
+
+    // ---- The hero ------------------------------------------------------------------
+
+    private fun gainXp(amount: Int) {
+        hero = hero.copy(xp = hero.xp + amount)
+        saveHero()
+    }
+
+    /** Feeds the phone's step counter (steps since the phone was switched on). */
+    fun addStepCounter(counter: Float) {
+        val h = hero
+        val today = LocalDate.now().toString()
+        val delta = when {
+            h.lastCounter < 0f -> 0
+            counter >= h.lastCounter -> (counter - h.lastCounter).toInt()
+            else -> counter.toInt() // the phone restarted and the counter began again
+        }
+        if (delta == 0 && h.lastCounter >= 0f) {
+            if (counter != h.lastCounter) {
+                hero = h.copy(lastCounter = counter)
+                saveHero()
+            }
+            return
+        }
+        val stepsToday = (h.stepsByDay[today] ?: 0) + delta
+        // 5 XP per mile walked (2,000 steps), up to 25 XP a day.
+        val earnedToday = h.stepXpByDay[today] ?: 0
+        val shouldHave = ((stepsToday / STEPS_PER_MILE) * 5).coerceAtMost(25)
+        val bonus = (shouldHave - earnedToday).coerceAtLeast(0)
+        val recentDays = (h.stepsByDay + (today to stepsToday)).entries
+            .sortedByDescending { it.key }.take(14).associate { it.key to it.value }
+        hero = h.copy(
+            xp = h.xp + bonus,
+            lastCounter = counter,
+            stepsByDay = recentDays,
+            journeySteps = h.journeySteps + delta,
+            stepXpByDay = mapOf(today to earnedToday + bonus),
+        )
+        saveHero()
+    }
+
+    fun startSleep(at: Long) {
+        hero = hero.copy(sleepStart = at)
+        saveHero()
+    }
+
+    /** Ends a night's tracking: 7 hours or more is a full Long Rest. */
+    fun endSleep(at: Long) {
+        val start = hero.sleepStart
+        if (start <= 0L) return
+        val minutes = ((at - start) / 60_000L).toInt()
+        if (minutes !in 60..(16 * 60)) {
+            hero = hero.copy(sleepStart = 0L)
+            saveHero()
+            return
+        }
+        val bonus = when {
+            minutes >= 7 * 60 -> 25
+            minutes >= 5 * 60 -> 10
+            else -> 0
+        }
+        val rest = Rest(LocalDate.now().toString(), minutes)
+        hero = hero.copy(
+            xp = hero.xp + bonus,
+            sleepStart = 0L,
+            rests = (listOf(rest) + hero.rests).take(14),
+        )
+        saveHero()
+    }
+
+    // ---- Saving --------------------------------------------------------------------
+
+    private fun <T> loadList(key: String, read: (JSONObject) -> T): List<T> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<T>()
+            for (i in 0 until arr.length()) out += read(arr.getJSONObject(i))
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun <T> saveList(key: String, list: List<T>, write: (T) -> JSONObject) {
+        val arr = JSONArray()
+        for (item in list) arr.put(write(item))
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun loadRules(): List<RavenRule> {
+        if (!prefs.contains(K_RULES)) {
+            // Your first two rules, from our chat.
+            return listOf(
+                RavenRule(1L, "Catarina", "", true, RuleAction.TOP),
+                RavenRule(2L, "TP4U", "", false, RuleAction.ASIDE),
+            )
+        }
+        return loadList(K_RULES) { ruleFrom(it) }
+    }
+
+    private fun loadHero(): HeroStats {
+        val raw = prefs.getString(K_HERO, null) ?: return HeroStats()
+        return try {
+            val o = JSONObject(raw)
+            HeroStats(
+                xp = o.optInt("xp"),
+                stepsByDay = intMap(o.optJSONObject("steps")),
+                lastCounter = o.optDouble("lastCounter", -1.0).toFloat(),
+                journeySteps = o.optLong("journey"),
+                stepXpByDay = intMap(o.optJSONObject("stepXp")),
+                rests = restsFrom(o.optJSONArray("rests")),
+                sleepStart = o.optLong("sleepStart"),
+            )
+        } catch (e: Exception) {
+            HeroStats()
+        }
+    }
+
+    private fun saveHero() {
+        val h = hero
+        val o = JSONObject()
+        o.put("xp", h.xp)
+        o.put("steps", JSONObject(h.stepsByDay))
+        o.put("lastCounter", h.lastCounter.toDouble())
+        o.put("journey", h.journeySteps)
+        o.put("stepXp", JSONObject(h.stepXpByDay))
+        val rests = JSONArray()
+        for (r in h.rests) rests.put(JSONObject().put("day", r.day).put("minutes", r.minutes))
+        o.put("rests", rests)
+        o.put("sleepStart", h.sleepStart)
+        prefs.edit().putString(K_HERO, o.toString()).apply()
+    }
+
+    private fun intMap(o: JSONObject?): Map<String, Int> {
+        if (o == null) return emptyMap()
+        val out = HashMap<String, Int>()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            out[k] = o.optInt(k)
+        }
+        return out
+    }
+
+    private fun restsFrom(arr: JSONArray?): List<Rest> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Rest>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out += Rest(o.optString("day"), o.optInt("minutes"))
+        }
+        return out
+    }
+
+    private fun questTo(q: Quest) = JSONObject()
+        .put("id", q.id).put("title", q.title).put("xp", q.xp)
+        .put("done", q.done).put("created", q.created).put("doneAt", q.doneAt)
+
+    private fun questFrom(o: JSONObject) = Quest(
+        o.optLong("id"), o.optString("title"), o.optInt("xp", 10),
+        o.optBoolean("done"), o.optLong("created"), o.optLong("doneAt"),
+    )
+
+    private fun reminderTo(r: Reminder) = JSONObject()
+        .put("id", r.id).put("text", r.text).put("at", r.at).put("fired", r.fired)
+
+    private fun reminderFrom(o: JSONObject) =
+        Reminder(o.optLong("id"), o.optString("text"), o.optLong("at"), o.optBoolean("fired"))
+
+    private fun ravenTo(r: Raven) = JSONObject()
+        .put("key", r.key).put("pkg", r.pkg).put("sender", r.sender).put("subject", r.subject)
+        .put("preview", r.preview).put("posted", r.posted).put("tier", r.tier.name)
+
+    private fun ravenFrom(o: JSONObject) = Raven(
+        o.optString("key"), o.optString("pkg"), o.optString("sender"), o.optString("subject"),
+        o.optString("preview"), o.optLong("posted"),
+        RavenTier.values().firstOrNull { it.name == o.optString("tier") } ?: RavenTier.NORMAL,
+    )
+
+    private fun ruleTo(r: RavenRule) = JSONObject()
+        .put("id", r.id).put("from", r.from).put("subject", r.subject)
+        .put("repliesOnly", r.repliesOnly).put("action", r.action.name)
+
+    private fun ruleFrom(o: JSONObject) = RavenRule(
+        o.optLong("id"), o.optString("from"), o.optString("subject"), o.optBoolean("repliesOnly"),
+        RuleAction.values().firstOrNull { it.name == o.optString("action") } ?: RuleAction.TOP,
+    )
+
+    companion object {
+        const val DAY = 24L * 60 * 60 * 1000
+        const val STEPS_PER_MILE = 2000
+
+        /** "Re:", "RE:", "Res:", "Resp:", "Fwd: Re:"… */
+        private val REPLY = Regex("^\\s*(fwd?:\\s*)?(re|res|resp|aw|sv)\\s*:", RegexOption.IGNORE_CASE)
+
+        private const val K_QUESTS = "quests"
+        private const val K_REMINDERS = "reminders"
+        private const val K_RAVENS = "ravens"
+        private const val K_RULES = "rules"
+        private const val K_HERO = "hero"
+
+        @Volatile
+        private var instance: VyrStore? = null
+
+        fun get(context: Context): VyrStore =
+            instance ?: synchronized(this) {
+                instance ?: VyrStore(context.applicationContext).also { instance = it }
+            }
+    }
+}
