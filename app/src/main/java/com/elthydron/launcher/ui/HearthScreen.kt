@@ -2,15 +2,19 @@ package com.elthydron.launcher.ui
 
 import android.content.res.Resources
 import android.graphics.BitmapFactory
+import android.graphics.Outline
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.text.format.DateFormat
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,8 +31,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalTextStyle
@@ -43,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -113,45 +120,49 @@ fun HearthScreen(
     ) {
         val frameHeight = maxHeight * 0.52f
         val frameWidth = maxWidth
+        val picture = vault.hearthPicture
+        val drawable by produceState<Drawable?>(initialValue = null, picture) {
+            value = if (picture.isEmpty()) null else withContext(Dispatchers.IO) { loadPicture(picture) }
+        }
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(frameHeight)) {
-                val picture = vault.hearthPicture
-                if (picture.isNotEmpty()) {
-                    AnimatedPicture(picture, Modifier.fillMaxSize())
-                    // Darken under the status bar, and fade the picture into the night below.
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                0f to Color(0x73000000),
-                                0.18f to Color.Transparent,
-                                0.72f to Color.Transparent,
-                                1f to if (vault.useWallpaper) Color(0x99000000) else p.bgTop,
-                            )
-                        )
-                    )
-                }
                 val clockHeight = 128.dp
                 val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
                 val frameWpx = with(density) { frameWidth.toPx() }
                 val frameHpx = with(density) { frameHeight.toPx() }
-                val spot = when {
-                    picture.isEmpty() -> ClockSpot.MIDDLE
-                    vault.clockSpot != ClockSpot.AUTO -> vault.clockSpot
-                    else -> chooseClockSpot(
-                        act.hearthScan, frameWpx, frameHpx,
-                        with(density) { clockHeight.toPx() }, with(density) { (topInset + 8.dp).toPx() },
+                val d = drawable
+                // The picture keeps (about) its own size: never cropped, never blown up to fill the screen.
+                val pic: PicRect? = if (d == null) null else fitPicture(
+                    d.intrinsicWidth, d.intrinsicHeight, frameWpx, frameHpx,
+                    topY = with(density) { (topInset + 20.dp).toPx() },
+                    bottomGap = with(density) { 28.dp.toPx() },
+                )
+                if (d != null && pic != null) {
+                    val shape = RoundedCornerShape(20.dp)
+                    AnimatedPicture(
+                        d,
+                        Modifier
+                            .offset { IntOffset(pic.left.roundToInt(), pic.top.roundToInt()) }
+                            .size(with(density) { pic.width.toDp() }, with(density) { pic.height.toDp() })
+                            .clip(shape)
+                            .border(1.dp, p.accent.copy(alpha = 0.5f), shape),
                     )
                 }
-                val y = when (spot) {
-                    ClockSpot.TOP -> topInset + 8.dp
-                    ClockSpot.BOTTOM -> frameHeight - clockHeight - 12.dp
-                    else -> (frameHeight - clockHeight) / 2 + topInset / 2
+                val clockHpx = with(density) { clockHeight.toPx() }
+                val minY = with(density) { (topInset + 4.dp).toPx() }
+                val maxY = frameHpx - clockHpx
+                val yPx: Float = if (pic == null) {
+                    with(density) { ((frameHeight - clockHeight) / 2 + topInset / 2).toPx() }
+                } else {
+                    val spot = if (vault.clockSpot != ClockSpot.AUTO) vault.clockSpot
+                    else chooseClockSpot(act.hearthScan, pic, clockHpx, frameWpx, minY, maxY)
+                    clockY(spot, pic, clockHpx, minY, maxY)
                 }
                 Clock(
                     Modifier
                         .fillMaxWidth()
                         .height(clockHeight)
-                        .offset { IntOffset(0, y.roundToPx()) }
+                        .offset { IntOffset(0, yPx.roundToInt()) }
                 )
                 if (picture.isEmpty()) {
                     DimText(
@@ -217,40 +228,53 @@ private fun Clock(modifier: Modifier) {
     }
 }
 
+/** Where the Hearth picture sits in its frame, in pixels. */
+private class PicRect(val left: Float, val top: Float, val width: Float, val height: Float)
+
 /**
- * Picks the clock's place: top, bottom or middle of the picture, whichever covers no face
- * (or the fewest, if every place covers someone).
+ * The picture at its own pixel size, shrunk only if it's wider than about two-thirds of the
+ * screen or taller than the frame, and grown only if it would be tiny.
  */
-private fun chooseClockSpot(scan: FaceScan?, viewW: Float, viewH: Float, clockH: Float, topY: Float): ClockSpot {
-    if (scan == null || scan.spots.isEmpty()) return ClockSpot.TOP
-    // How the picture is cropped to fill the frame (centre crop).
-    val dispW: Float
-    val dispH: Float
-    if (viewW / viewH > scan.aspect) {
-        dispW = viewW
-        dispH = viewW / scan.aspect
-    } else {
-        dispH = viewH
-        dispW = viewH * scan.aspect
+private fun fitPicture(w0: Int, h0: Int, frameW: Float, frameH: Float, topY: Float, bottomGap: Float): PicRect? {
+    if (w0 <= 0 || h0 <= 0) return null
+    val maxW = frameW * 0.66f
+    val maxH = (frameH - topY - bottomGap).coerceAtLeast(1f)
+    val minW = frameW * 0.42f
+    var scale = minOf(1f, maxW / w0, maxH / h0)
+    if (w0 * scale < minW) scale = minOf(minW / w0, maxH / h0)
+    val w = w0 * scale
+    val h = h0 * scale
+    return PicRect((frameW - w) / 2f, topY + (frameH - topY - bottomGap - h) / 2f, w, h)
+}
+
+/** The clock overlaps the picture's top edge, its bottom edge, or sits across its middle. */
+private fun clockY(spot: ClockSpot, pic: PicRect, clockH: Float, minY: Float, maxY: Float): Float {
+    val y = when (spot) {
+        ClockSpot.TOP -> pic.top - clockH * 0.40f
+        ClockSpot.MIDDLE -> pic.top + (pic.height - clockH) / 2f
+        else -> pic.top + pic.height - clockH * 0.60f
     }
-    val offX = (viewW - dispW) / 2f
-    val offY = (viewH - dispH) / 2f
-    val slots = listOf(
-        ClockSpot.TOP to topY,
-        ClockSpot.BOTTOM to viewH - clockH - 12f,
-        ClockSpot.MIDDLE to (viewH - clockH) / 2f,
-    )
-    val clockLeft = viewW * 0.12f
-    val clockRight = viewW * 0.88f
-    var best = ClockSpot.TOP
+    return y.coerceIn(minY, maxOf(minY, maxY))
+}
+
+/**
+ * Picks the clock's place over the picture: bottom edge, top edge or middle, whichever covers
+ * no face (or the least of one, if every place covers someone).
+ */
+private fun chooseClockSpot(scan: FaceScan?, pic: PicRect, clockH: Float, frameW: Float, minY: Float, maxY: Float): ClockSpot {
+    if (scan == null || scan.spots.isEmpty()) return ClockSpot.BOTTOM
+    val clockLeft = frameW * 0.18f
+    val clockRight = frameW * 0.82f
+    var best = ClockSpot.BOTTOM
     var bestCover = Float.MAX_VALUE
-    for ((slot, top) in slots) {
+    for (slot in listOf(ClockSpot.BOTTOM, ClockSpot.TOP, ClockSpot.MIDDLE)) {
+        val top = clockY(slot, pic, clockH, minY, maxY)
         val bottom = top + clockH
         var cover = 0f
         for (f in scan.spots) {
-            val cx = offX + f.x * dispW
-            val cy = offY + f.y * dispH
-            val r = f.radius * dispW
+            val cx = pic.left + f.x * pic.width
+            val cy = pic.top + f.y * pic.height
+            val r = f.radius * pic.width
             val overlapX = minOf(clockRight, cx + r) - maxOf(clockLeft, cx - r)
             val overlapY = minOf(bottom, cy + r) - maxOf(top, cy - r)
             if (overlapX > 0f && overlapY > 0f) cover += overlapX * overlapY
@@ -266,13 +290,19 @@ private fun chooseClockSpot(scan: FaceScan?, viewW: Float, viewH: Float, clockH:
 
 /** The Hearth picture. GIFs play. */
 @Composable
-fun AnimatedPicture(path: String, modifier: Modifier) {
-    val drawable by produceState<Drawable?>(initialValue = null, path) {
-        value = withContext(Dispatchers.IO) { loadPicture(path) }
-    }
-    val d = drawable ?: return
+private fun AnimatedPicture(d: Drawable, modifier: Modifier) {
     AndroidView(
-        factory = { ctx -> ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP } },
+        factory = { ctx ->
+            ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, 20f * view.resources.displayMetrics.density)
+                    }
+                }
+            }
+        },
         modifier = modifier,
         update = { iv ->
             if (iv.drawable !== d) {
