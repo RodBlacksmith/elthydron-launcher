@@ -3,6 +3,8 @@ package com.elthydron.launcher
 import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.role.RoleManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -35,6 +37,7 @@ import com.elthydron.launcher.elth.RavenListener
 import com.elthydron.launcher.elth.Reminders
 import com.elthydron.launcher.ui.Root
 import com.elthydron.launcher.ui.theme.ElthTheme
+import com.elthydron.launcher.widgets.WidgetHostManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +55,12 @@ class MainActivity : ComponentActivity() {
         private set
     lateinit var bard: Bard
         private set
+    lateinit var widgets: WidgetHostManager
+        private set
+
+    private class PendingWidget(val appWidgetId: Int, val info: AppWidgetProviderInfo)
+
+    private var pendingWidget: PendingWidget? = null
 
     /** Goes up by one every time Home is pressed while we're already home. */
     var homeEvents by mutableIntStateOf(0)
@@ -85,6 +94,7 @@ class MainActivity : ComponentActivity() {
         apps = AppRepository(this)
         body = Body(this)
         bard = Bard(this)
+        widgets = WidgetHostManager(this)
 
         Reminders.ensureChannel(this)
         Reminders.rescheduleAll(this)
@@ -98,6 +108,16 @@ class MainActivity : ComponentActivity() {
                 Root(this@MainActivity, homeEvents)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        widgets.startListening()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        widgets.stopListening()
     }
 
     override fun onResume() {
@@ -274,6 +294,75 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- The Observatory: real Android widgets ------------------------------------
+
+    /** bind (Android asks once: "Allow Elthydron to create widgets?") → configure → place. */
+    @Suppress("DEPRECATION")
+    fun beginAddWidget(info: AppWidgetProviderInfo) {
+        val id = widgets.host.allocateAppWidgetId()
+        pendingWidget = PendingWidget(id, info)
+        val bound = try {
+            widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
+        } catch (e: Exception) {
+            false
+        }
+        if (bound) {
+            configureOrFinish()
+            return
+        }
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+        try {
+            startActivityForResult(intent, REQ_BIND)
+        } catch (e: Exception) {
+            cancelPendingWidget()
+            toast("This phone won't let me add that widget")
+        }
+    }
+
+    private fun configureOrFinish() {
+        val p = pendingWidget ?: return
+        val optional = Build.VERSION.SDK_INT >= 31 &&
+            (p.info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) != 0
+        if (p.info.configure != null && !optional) {
+            try {
+                widgets.host.startAppWidgetConfigureActivityForResult(this, p.appWidgetId, 0, REQ_CONFIGURE, null)
+            } catch (e: Exception) {
+                finishAddWidget()
+            }
+        } else {
+            finishAddWidget()
+        }
+    }
+
+    private fun finishAddWidget() {
+        val p = pendingWidget ?: return
+        pendingWidget = null
+        vault.addWatch(p.appWidgetId, defaultWidgetHeight(p.info))
+    }
+
+    private fun cancelPendingWidget() {
+        pendingWidget?.let { widgets.delete(it.appWidgetId) }
+        pendingWidget = null
+    }
+
+    /** A sensible first height; Gmail starts tall enough for five emails. Change it with Arrange. */
+    private fun defaultWidgetHeight(info: AppWidgetProviderInfo): Int {
+        val density = resources.displayMetrics.density
+        val pkg = info.provider.packageName
+        if (pkg == "com.google.android.gm") return 400
+        var dp = (info.minHeight / density).toInt()
+        if (Build.VERSION.SDK_INT >= 31 && info.targetCellHeight > 0) dp = maxOf(dp, info.targetCellHeight * 90)
+        return (dp + 24).coerceIn(120, 480)
+    }
+
+    fun removeWidget(id: Int) {
+        vault.removeWatch(id)
+        widgets.delete(id)
+    }
+
     // ---- Being the home screen -----------------------------------------------------
 
     @Suppress("DEPRECATION")
@@ -314,9 +403,13 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_ROLE) {
-            isDefaultHome = checkDefaultHome()
-            if (!isDefaultHome) openHomeSettings()
+        when (requestCode) {
+            REQ_ROLE -> {
+                isDefaultHome = checkDefaultHome()
+                if (!isDefaultHome) openHomeSettings()
+            }
+            REQ_BIND -> if (resultCode == RESULT_OK) configureOrFinish() else cancelPendingWidget()
+            REQ_CONFIGURE -> if (resultCode == RESULT_OK) finishAddWidget() else cancelPendingWidget()
         }
     }
 
@@ -332,6 +425,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val REQ_ROLE = 4103
+        private const val REQ_BIND = 4101
+        private const val REQ_CONFIGURE = 4102
         private const val KEEP = "com.google.android.keep"
     }
 }

@@ -44,22 +44,25 @@ sealed class PickTarget {
 const val PAGE_HERO = 0
 const val PAGE_HEARTH = 1
 const val PAGE_VYR = 2
-const val PAGE_HALLS = 3
+const val PAGE_OBSERVATORY = 3
+const val PAGE_HALLS = 4
+const val PAGE_COUNT = 5
 
 /**
- * Four fixed screens, left to right: Hero · Hearth (home) · Vyr · the Halls.
+ * Five fixed screens, left to right: Hero · Hearth (home) · Vyr · the Observatory · the Halls.
  * The Archive (all apps) slides up from the Hearth.
  */
 @Composable
 fun Root(act: MainActivity, homeEvents: Int) {
     val vault = act.vault.state
     val scope = rememberCoroutineScope()
-    val pager = rememberPagerState(initialPage = PAGE_HEARTH) { 4 }
+    val pager = rememberPagerState(initialPage = PAGE_HEARTH) { PAGE_COUNT }
 
     var archiveOpen by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf<PickTarget?>(null) }
     var folder by remember { mutableStateOf<FolderId?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var widgetPickerOpen by remember { mutableStateOf(false) }
 
     // Home while already home: close everything and return to the Hearth.
     LaunchedEffect(homeEvents) {
@@ -68,6 +71,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
         pick = null
         folder = null
         settingsOpen = false
+        widgetPickerOpen = false
         if (pager.currentPage != PAGE_HEARTH) pager.animateScrollToPage(PAGE_HEARTH)
     }
 
@@ -86,6 +90,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
                 archiveOpen = false
                 pick = null
             }
+            widgetPickerOpen -> widgetPickerOpen = false
             folder != null -> folder = null
             settingsOpen -> settingsOpen = false
             pager.currentPage != PAGE_HEARTH -> scope.launch { pager.animateScrollToPage(PAGE_HEARTH) }
@@ -124,6 +129,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
                     },
                 )
                 PAGE_VYR -> VyrScreen(act)
+                PAGE_OBSERVATORY -> ObservatoryScreen(act, onAddWidget = { widgetPickerOpen = true })
                 else -> HallsScreen(act, onOpen = { folder = it })
             }
         }
@@ -140,6 +146,17 @@ fun Root(act: MainActivity, homeEvents: Int) {
                     pick = PickTarget.Folder(openFolder)
                     archiveOpen = true
                 },
+            )
+        }
+
+        if (widgetPickerOpen) {
+            WidgetPicker(
+                act = act,
+                onPick = { info ->
+                    widgetPickerOpen = false
+                    act.beginAddWidget(info)
+                },
+                onDismiss = { widgetPickerOpen = false },
             )
         }
 
@@ -181,7 +198,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
 private fun PageMarks(current: Int, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     Row(modifier) {
-        for (i in 0 until 4) {
+        for (i in 0 until PAGE_COUNT) {
             val on = i == current
             Box(
                 Modifier

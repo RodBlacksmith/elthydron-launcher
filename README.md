@@ -6,10 +6,12 @@ A personal Android home screen set in Elthydron. Nothing to arrange: every scree
 - **Hero** — level and XP, last night's Long Rest (from Sleep as Android), and the journey from Kur-Taulë to Numbë, walked with your real steps.
 - **Hearth** (home) — your picture or GIF with the clock placed where it covers no faces, Vyr's briefing, and your paths (apps by name). Long-press for settings.
 - **Vyr** — today's events, quests (with XP), reminders, and ravens: the emails that matter from Gmail and Proton, sorted by your rules. Tell Vyr things in the box at the bottom. Notes go to Google Keep.
-- **The Halls** — three doors:
+- **The Observatory** — real widgets from the apps themselves (Clock, Sleep as Android, weather, Gmail), stacked full width. **Arrange** changes height and order.
+- **The Halls** — four doors, and **Bardic Inspiration** (Spotify) at the bottom:
   - **Technomancy**: a holo window with Tapo and Smart Life.
   - **The Weave**: Elthydron's development tools, unwinding in a spiral.
   - **The Multitude**: every game on the phone, gathering from the edges.
+  - **Across Polnen**: Facebook, Instagram, TikTok, Messenger and WhatsApp, as holograms on a net.
 - **The Archive** (swipe up on the Hearth) — every app by name, A to Z, with search.
 
 ## Themes

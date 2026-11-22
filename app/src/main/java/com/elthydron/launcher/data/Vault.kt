@@ -19,6 +19,9 @@ enum class FolderId(val title: String) {
     POLNEN("Across Polnen"),
 }
 
+/** An Android widget in the Observatory, and how tall you want it. */
+data class WatchWidget(val id: Int, val heightDp: Int)
+
 /** Which apps join a folder on their own, without you placing them. */
 class FolderRule(val packages: Set<String>, val keywords: List<String>, val games: Boolean)
 
@@ -33,6 +36,7 @@ data class VaultState(
     val iconPack: String = "",
     val heroName: String = "Rod",
     val theme: ThemeId = ThemeId.FAEDHROS,
+    val observatory: List<WatchWidget> = emptyList(),
 )
 
 /** Your choices: Hearth paths, folder contents, Hearth picture and a few settings. */
@@ -103,6 +107,33 @@ class Vault private constructor(context: Context) {
     fun setHeroName(name: String) = update { it.copy(heroName = name) }
     fun setTheme(theme: ThemeId) = update { it.copy(theme = theme) }
 
+    // ---- The Observatory -----------------------------------------------------------
+
+    fun addWatch(id: Int, heightDp: Int) = update { s ->
+        if (s.observatory.any { it.id == id }) s else s.copy(observatory = s.observatory + WatchWidget(id, heightDp))
+    }
+
+    fun removeWatch(id: Int) = update { s -> s.copy(observatory = s.observatory.filterNot { it.id == id }) }
+
+    fun moveWatch(id: Int, delta: Int) = update { s ->
+        val i = s.observatory.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j < 0 || j > s.observatory.lastIndex) {
+            s
+        } else {
+            val list = s.observatory.toMutableList()
+            val moved = list.removeAt(i)
+            list.add(j, moved)
+            s.copy(observatory = list)
+        }
+    }
+
+    fun resizeWatch(id: Int, deltaDp: Int) = update { s ->
+        s.copy(observatory = s.observatory.map {
+            if (it.id == id) it.copy(heightDp = (it.heightDp + deltaDp).coerceIn(80, 720)) else it
+        })
+    }
+
     // ---- Saving --------------------------------------------------------------------
 
     private fun load(): VaultState {
@@ -126,6 +157,9 @@ class Vault private constructor(context: Context) {
         o.put("iconPack", s.iconPack)
         o.put("heroName", s.heroName)
         o.put("theme", s.theme.name)
+        val watch = JSONArray()
+        for (w in s.observatory) watch.put(JSONObject().put("id", w.id).put("h", w.heightDp))
+        o.put("observatory", watch)
         return o
     }
 
@@ -140,7 +174,18 @@ class Vault private constructor(context: Context) {
         iconPack = o.optString("iconPack"),
         heroName = o.optString("heroName", "Rod").ifBlank { "Rod" },
         theme = ThemeId.values().firstOrNull { it.name == o.optString("theme") } ?: ThemeId.FAEDHROS,
+        observatory = watchFromJson(o.optJSONArray("observatory")),
     )
+
+    private fun watchFromJson(arr: JSONArray?): List<WatchWidget> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<WatchWidget>()
+        for (i in 0 until arr.length()) {
+            val w = arr.optJSONObject(i) ?: continue
+            out += WatchWidget(w.optInt("id", -1), w.optInt("h", 200))
+        }
+        return out.filter { it.id >= 0 }
+    }
 
     private fun mapToJson(m: Map<FolderId, Set<String>>): JSONObject {
         val o = JSONObject()
