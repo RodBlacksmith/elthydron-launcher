@@ -210,7 +210,7 @@ private fun HoloWindow(
             for (row in apps.chunked(3)) {
                 Row(Modifier.fillMaxWidth()) {
                     for (app in row) key(app.key) {
-                        FolderApp(app, holo, fonts.tech, "Technomancy", onOpen, onRemove, Modifier.weight(1f))
+                        FolderApp(app, holo, fonts.tech, "Technomancy", onOpen, onRemove, Modifier.weight(1f), holo = holo, flicker = flicker)
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
