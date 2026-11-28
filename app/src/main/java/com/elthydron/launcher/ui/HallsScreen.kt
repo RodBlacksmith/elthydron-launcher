@@ -47,9 +47,9 @@ import kotlin.math.sin
 /** Spotify's own green, for Bardic Inspiration. */
 val SpotifyGreen = Color(0xFF1DB954)
 
-/** Four doors, and Bardic Inspiration at the bottom. */
+/** Five doors, and Bardic Inspiration at the bottom. */
 @Composable
-fun HallsScreen(act: MainActivity, onOpen: (FolderId) -> Unit) {
+fun HallsScreen(act: MainActivity, onOpen: (FolderId) -> Unit, onOpenStone: () -> Unit) {
     val p = LocalPalette.current
     val fonts = LocalFonts.current
     val all = act.apps.apps
@@ -61,7 +61,7 @@ fun HallsScreen(act: MainActivity, onOpen: (FolderId) -> Unit) {
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Text("The Halls", color = p.accent, fontFamily = fonts.lore, fontSize = 38.sp)
-        DimText("Four doors. Touch one.")
+        DimText("Five doors. Touch one.")
         Spacer(Modifier.height(10.dp))
         for (id in FolderId.values()) {
             val count = act.vault.folderApps(id, all).size
@@ -80,10 +80,10 @@ fun HallsScreen(act: MainActivity, onOpen: (FolderId) -> Unit) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 5.dp)
+                    .padding(vertical = 4.dp)
                     .glass()
                     .clickable { onOpen(id) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Canvas(Modifier.size(50.dp)) {
@@ -107,8 +107,36 @@ fun HallsScreen(act: MainActivity, onOpen: (FolderId) -> Unit) {
                 }
             }
         }
+        SendingStoneDoor(act, onOpenStone)
         Spacer(Modifier.weight(1f))
         BardicInspiration(act)
+    }
+}
+
+/** The fifth door: your parties, and one touch to call any of them. */
+@Composable
+private fun SendingStoneDoor(act: MainActivity, onOpen: () -> Unit) {
+    val p = LocalPalette.current
+    val fonts = LocalFonts.current
+    val parties = act.vault.state.parties
+    val stones = parties.sumOf { it.stones.size }
+    val subtitle = (if (stones == 1) "1 companion" else "$stones companions") +
+        " · " + (if (parties.size == 1) "1 party" else "${parties.size} parties")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .glass()
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(50.dp)) { sendingSigil(p.accent) }
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text("Sending Stone", color = p.text, fontFamily = fonts.lore, fontSize = 22.sp)
+            DimText(subtitle)
+        }
     }
 }
 

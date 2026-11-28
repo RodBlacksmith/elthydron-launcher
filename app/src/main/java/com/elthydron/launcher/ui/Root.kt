@@ -63,6 +63,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
     var folder by remember { mutableStateOf<FolderId?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     var widgetPickerOpen by remember { mutableStateOf(false) }
+    var stoneOpen by remember { mutableStateOf(false) }
 
     // Home while already home: close everything and return to the Hearth.
     LaunchedEffect(homeEvents) {
@@ -72,6 +73,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
         folder = null
         settingsOpen = false
         widgetPickerOpen = false
+        stoneOpen = false
         if (pager.currentPage != PAGE_HEARTH) pager.animateScrollToPage(PAGE_HEARTH)
     }
 
@@ -92,6 +94,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
             }
             widgetPickerOpen -> widgetPickerOpen = false
             folder != null -> folder = null
+            stoneOpen -> stoneOpen = false
             settingsOpen -> settingsOpen = false
             pager.currentPage != PAGE_HEARTH -> scope.launch { pager.animateScrollToPage(PAGE_HEARTH) }
             else -> {}
@@ -130,7 +133,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
                 )
                 PAGE_VYR -> VyrScreen(act)
                 PAGE_OBSERVATORY -> ObservatoryScreen(act, onAddWidget = { widgetPickerOpen = true })
-                else -> HallsScreen(act, onOpen = { folder = it })
+                else -> HallsScreen(act, onOpen = { folder = it }, onOpenStone = { stoneOpen = true })
             }
         }
 
@@ -147,6 +150,10 @@ fun Root(act: MainActivity, homeEvents: Int) {
                     archiveOpen = true
                 },
             )
+        }
+
+        if (stoneOpen) {
+            SendingStoneOverlay(act = act, onClose = { stoneOpen = false })
         }
 
         if (widgetPickerOpen) {

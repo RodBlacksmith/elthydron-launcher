@@ -22,6 +22,12 @@ enum class FolderId(val title: String) {
 /** An Android widget in the Observatory, and how tall you want it. */
 data class WatchWidget(val id: Int, val heightDp: Int)
 
+/** A companion in the Sending Stone: one touch and their phone rings. */
+data class Stone(val id: Long, val name: String, val number: String, val photo: String = "")
+
+/** A group of companions inside the Sending Stone, e.g. the Home Party. */
+data class Party(val id: Long, val name: String, val stones: List<Stone> = emptyList(), val folded: Boolean = false)
+
 /** Which apps join a folder on their own, without you placing them. */
 class FolderRule(val packages: Set<String>, val keywords: List<String>, val games: Boolean)
 
@@ -39,6 +45,9 @@ data class VaultState(
     val observatory: List<WatchWidget> = emptyList(),
     /** Your own icons: app key → picture file. */
     val customIcons: Map<String, String> = emptyMap(),
+    /** The Sending Stone's parties, in order. */
+    val parties: List<Party> = emptyList(),
+    val partiesSeeded: Boolean = false,
 )
 
 /** Your choices: Hearth paths, folder contents, Hearth picture and a few settings. */
@@ -139,6 +148,58 @@ class Vault private constructor(context: Context) {
         })
     }
 
+    // ---- The Sending Stone ---------------------------------------------------------
+
+    /** First run: the Home Party is there waiting, empty. */
+    fun seedParties() {
+        if (state.partiesSeeded) return
+        update { it.copy(parties = it.parties.ifEmpty { listOf(Party(newId(), "Home Party")) }, partiesSeeded = true) }
+    }
+
+    fun addParty(name: String) = update { s -> s.copy(parties = s.parties + Party(newId(), name.trim())) }
+
+    fun renameParty(id: Long, name: String) = updateParty(id) { it.copy(name = name.trim()) }
+
+    fun removeParty(id: Long) = update { s -> s.copy(parties = s.parties.filterNot { it.id == id }) }
+
+    fun toggleParty(id: Long) = updateParty(id) { it.copy(folded = !it.folded) }
+
+    fun addStone(partyId: Long, stone: Stone) = updateParty(partyId) { it.copy(stones = it.stones + stone) }
+
+    fun updateStone(id: Long, transform: (Stone) -> Stone) = update { s ->
+        s.copy(parties = s.parties.map { party ->
+            party.copy(stones = party.stones.map { if (it.id == id) transform(it) else it })
+        })
+    }
+
+    fun removeStone(id: Long) = update { s ->
+        s.copy(parties = s.parties.map { party -> party.copy(stones = party.stones.filterNot { it.id == id }) })
+    }
+
+    /** Moves a companion to the end of another party. */
+    fun moveStone(id: Long, toParty: Long) = update { s ->
+        val stone = s.parties.flatMap { it.stones }.firstOrNull { it.id == id } ?: return@update s
+        s.copy(parties = s.parties.map { party ->
+            val without = party.stones.filterNot { it.id == id }
+            party.copy(stones = if (party.id == toParty) without + stone else without)
+        })
+    }
+
+    fun findStone(id: Long): Stone? = state.parties.flatMap { it.stones }.firstOrNull { it.id == id }
+
+    private fun updateParty(id: Long, transform: (Party) -> Party) = update { s ->
+        s.copy(parties = s.parties.map { if (it.id == id) transform(it) else it })
+    }
+
+    private var lastId = 0L
+
+    /** Ids from the clock, never the same twice even when made in the same millisecond. */
+    fun newId(): Long {
+        val now = System.currentTimeMillis()
+        lastId = if (now > lastId) now else lastId + 1
+        return lastId
+    }
+
     // ---- Saving --------------------------------------------------------------------
 
     private fun load(): VaultState {
@@ -168,7 +229,37 @@ class Vault private constructor(context: Context) {
         val icons = JSONObject()
         for ((k, v) in s.customIcons) icons.put(k, v)
         o.put("customIcons", icons)
+        val parties = JSONArray()
+        for (party in s.parties) {
+            val stones = JSONArray()
+            for (st in party.stones) {
+                stones.put(JSONObject().put("id", st.id).put("name", st.name).put("number", st.number).put("photo", st.photo))
+            }
+            parties.put(JSONObject().put("id", party.id).put("name", party.name).put("folded", party.folded).put("stones", stones))
+        }
+        o.put("parties", parties)
+        o.put("partiesSeeded", s.partiesSeeded)
         return o
+    }
+
+    private fun partiesFromJson(arr: JSONArray?): List<Party> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Party>()
+        for (i in 0 until arr.length()) {
+            val po = arr.optJSONObject(i) ?: continue
+            val stones = ArrayList<Stone>()
+            val sa = po.optJSONArray("stones")
+            if (sa != null) {
+                for (j in 0 until sa.length()) {
+                    val so = sa.optJSONObject(j) ?: continue
+                    val number = so.optString("number")
+                    if (number.isBlank()) continue
+                    stones += Stone(so.optLong("id"), so.optString("name"), number, so.optString("photo"))
+                }
+            }
+            out += Party(po.optLong("id"), po.optString("name"), stones, po.optBoolean("folded", false))
+        }
+        return out
     }
 
     private fun fromJson(o: JSONObject) = VaultState(
@@ -184,6 +275,8 @@ class Vault private constructor(context: Context) {
         theme = ThemeId.values().firstOrNull { it.name == o.optString("theme") } ?: ThemeId.FAEDHROS,
         observatory = watchFromJson(o.optJSONArray("observatory")),
         customIcons = iconsFromJson(o.optJSONObject("customIcons")),
+        parties = partiesFromJson(o.optJSONArray("parties")),
+        partiesSeeded = o.optBoolean("partiesSeeded", false),
     )
 
     private fun iconsFromJson(o: JSONObject?): Map<String, String> {

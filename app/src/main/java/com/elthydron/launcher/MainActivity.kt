@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.elthydron.launcher.data.AppEntry
 import com.elthydron.launcher.data.AppRepository
+import com.elthydron.launcher.data.Party
+import com.elthydron.launcher.data.Stone
 import com.elthydron.launcher.data.Vault
 import com.elthydron.launcher.data.VyrStore
 import com.elthydron.launcher.elth.Bard
@@ -63,12 +66,31 @@ class MainActivity : ComponentActivity() {
 
     private var pendingWidget: PendingWidget? = null
 
-    /** Which app's icon the gallery picker is choosing for. */
-    private var iconTarget: String? = null
-    private val pickIcon = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val key = iconTarget
-        iconTarget = null
-        if (uri != null && key != null) setCustomIcon(key, uri)
+    /** What the gallery picker is choosing a picture for: an app's icon or a companion's stone. */
+    private var pictureFor: ((Uri) -> Unit)? = null
+    private val pickPicture = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val use = pictureFor
+        pictureFor = null
+        if (uri != null && use != null) use(uri)
+    }
+
+    /** Which party the contact picker is choosing a companion for. */
+    private var contactForParty: Long? = null
+    private val pickContact = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val party = contactForParty
+        contactForParty = null
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null && party != null) addCompanion(party, uri)
+    }
+
+    /** The number waiting for Android's "Allow Elthydron to make phone calls?". */
+    private var pendingCall: String? = null
+    private val askCall = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val number = pendingCall
+        pendingCall = null
+        if (number != null) {
+            if (granted) placeCall(number) else openDialer(number)
+        }
     }
 
     /** Goes up by one every time Home is pressed while we're already home. */
@@ -109,6 +131,7 @@ class MainActivity : ComponentActivity() {
         Reminders.rescheduleAll(this)
         apps.listen { reloadApps() }
         reloadApps()
+        vault.seedParties()
         body.watchSleep()
         scanHearth()
 
@@ -184,11 +207,16 @@ class MainActivity : ComponentActivity() {
     // ---- Your own icons --------------------------------------------------------------
 
     fun changeIcon(app: AppEntry) {
-        iconTarget = app.key
+        val key = app.key
+        pickPictureThen { uri -> setCustomIcon(key, uri) }
+    }
+
+    private fun pickPictureThen(use: (Uri) -> Unit) {
+        pictureFor = use
         try {
-            pickIcon.launch("image/*")
+            pickPicture.launch("image/*")
         } catch (e: Exception) {
-            iconTarget = null
+            pictureFor = null
             toast("Couldn't open the gallery")
         }
     }
@@ -202,35 +230,7 @@ class MainActivity : ComponentActivity() {
     /** Crops the picture to a square, shrinks it to icon size and keeps it. */
     private fun setCustomIcon(key: String, uri: Uri) {
         lifecycleScope.launch {
-            val path = withContext(Dispatchers.IO) {
-                try {
-                    val src = if (Build.VERSION.SDK_INT >= 28) {
-                        android.graphics.ImageDecoder.decodeBitmap(
-                            android.graphics.ImageDecoder.createSource(contentResolver, uri)
-                        ) { decoder, info, _ ->
-                            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                            val longest = maxOf(info.size.width, info.size.height)
-                            if (longest > 1024) decoder.setTargetSampleSize(longest / 1024)
-                        }
-                    } else {
-                        contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
-                    }
-                    if (src == null) {
-                        null
-                    } else {
-                        val side = minOf(src.width, src.height)
-                        val square = android.graphics.Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-                        val icon = android.graphics.Bitmap.createScaledBitmap(square, 256, 256, true)
-                        val dir = File(filesDir, "icons")
-                        dir.mkdirs()
-                        val file = File(dir, "icon_${System.currentTimeMillis()}.png")
-                        file.outputStream().use { icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                        file.absolutePath
-                    }
-                } catch (e: Exception) {
-                    null
-                }
-            }
+            val path = withContext(Dispatchers.IO) { squarePicture(uri, "icons") }
             if (path == null) {
                 toast("Couldn't read that picture")
                 return@launch
@@ -239,6 +239,160 @@ class MainActivity : ComponentActivity() {
             vault.setCustomIcon(key, path)
             reloadApps()
         }
+    }
+
+    /** Reads a picture, crops it to a centred square, shrinks it to 256 px and keeps it as a PNG. */
+    private fun squarePicture(uri: Uri, folder: String): String? = try {
+        val src = if (Build.VERSION.SDK_INT >= 28) {
+            android.graphics.ImageDecoder.decodeBitmap(
+                android.graphics.ImageDecoder.createSource(contentResolver, uri)
+            ) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                val longest = maxOf(info.size.width, info.size.height)
+                if (longest > 1024) decoder.setTargetSampleSize(longest / 1024)
+            }
+        } else {
+            contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+        }
+        if (src == null) {
+            null
+        } else {
+            val side = minOf(src.width, src.height)
+            val square = android.graphics.Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+            val small = android.graphics.Bitmap.createScaledBitmap(square, 256, 256, true)
+            val dir = File(filesDir, folder)
+            dir.mkdirs()
+            val file = File(dir, "${folder}_${System.nanoTime()}.png")
+            file.outputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            file.absolutePath
+        }
+    } catch (e: Throwable) {
+        null
+    }
+
+    // ---- The Sending Stone ---------------------------------------------------------
+
+    /** Opens the phone's contacts; the one you choose joins [partyId]. */
+    fun addCompanion(partyId: Long) {
+        contactForParty = partyId
+        val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+        try {
+            pickContact.launch(intent)
+        } catch (e: Exception) {
+            contactForParty = null
+            toast("Couldn't open your contacts")
+        }
+    }
+
+    /**
+     * The picker lets us read just the chosen number, without asking for all your contacts.
+     * Their photo comes along when the phone allows it; otherwise the stone gets their initial.
+     */
+    private fun addCompanion(partyId: Long, uri: Uri) {
+        lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.query(
+                        uri,
+                        arrayOf(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER,
+                            ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
+                        ),
+                        null, null, null,
+                    )?.use { c ->
+                        if (!c.moveToFirst()) {
+                            null
+                        } else {
+                            val name = c.getString(0).orEmpty()
+                            val number = c.getString(1).orEmpty()
+                            val photoUri = c.getString(2)
+                            val photo = photoUri?.let { squarePicture(Uri.parse(it), "stones") }.orEmpty()
+                            Triple(name, number, photo)
+                        }
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (found == null || found.second.isBlank()) {
+                toast("Couldn't read that contact's number")
+                return@launch
+            }
+            val (name, number, photo) = found
+            val party = vault.state.parties.firstOrNull { it.id == partyId } ?: return@launch
+            if (party.stones.any { sameNumber(it.number, number) }) {
+                if (photo.isNotEmpty()) File(photo).delete()
+                toast("${name.ifBlank { number }} is already in ${party.name}")
+                return@launch
+            }
+            vault.addStone(partyId, Stone(vault.newId(), name.ifBlank { number }, number, photo))
+            toast("${name.ifBlank { number }} joins ${party.name}")
+        }
+    }
+
+    private fun sameNumber(a: String, b: String): Boolean {
+        val da = a.filter { it.isDigit() }
+        val db = b.filter { it.isDigit() }
+        return da.isNotEmpty() && db.isNotEmpty() && (da.endsWith(db.takeLast(9)) || db.endsWith(da.takeLast(9)))
+    }
+
+    /** Rings them straight away. The first time, Android asks once if Elthydron may make calls. */
+    fun call(stone: Stone) {
+        if (checkSelfPermission(android.Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+            placeCall(stone.number)
+        } else {
+            pendingCall = stone.number
+            try {
+                askCall.launch(android.Manifest.permission.CALL_PHONE)
+            } catch (e: Exception) {
+                pendingCall = null
+                openDialer(stone.number)
+            }
+        }
+    }
+
+    private fun placeCall(number: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)))
+        } catch (e: Exception) {
+            openDialer(number)
+        }
+    }
+
+    /** Without leave to call, the dialer opens with the number ready: one more tap. */
+    private fun openDialer(number: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
+        } catch (e: Exception) {
+            toast("Couldn't open the dialer")
+        }
+    }
+
+    fun changeStonePicture(stone: Stone) {
+        val id = stone.id
+        pickPictureThen { uri ->
+            lifecycleScope.launch {
+                val path = withContext(Dispatchers.IO) { squarePicture(uri, "stones") }
+                if (path == null) {
+                    toast("Couldn't read that picture")
+                    return@launch
+                }
+                val old = vault.findStone(id)?.photo.orEmpty()
+                vault.updateStone(id) { it.copy(photo = path) }
+                if (old.isNotEmpty()) File(old).delete()
+            }
+        }
+    }
+
+    fun removeStone(stone: Stone) {
+        if (stone.photo.isNotEmpty()) File(stone.photo).delete()
+        vault.removeStone(stone.id)
+    }
+
+    fun dissolveParty(party: Party) {
+        for (s in party.stones) if (s.photo.isNotEmpty()) File(s.photo).delete()
+        vault.removeParty(party.id)
     }
 
     // ---- The Hearth picture --------------------------------------------------------
