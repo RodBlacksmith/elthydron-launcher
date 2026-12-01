@@ -232,7 +232,7 @@ class VyrStore private constructor(context: Context) {
         saveHero()
     }
 
-    /** Ends a night's tracking: 7 hours or more is a full Long Rest. */
+    /** Ends a night's tracking: 8 hours is a full Long Rest (+15 XP), 5 hours earns +10. */
     fun endSleep(at: Long) {
         val start = hero.sleepStart
         if (start <= 0L) return
@@ -242,11 +242,7 @@ class VyrStore private constructor(context: Context) {
             saveHero()
             return
         }
-        val bonus = when {
-            minutes >= 7 * 60 -> 25
-            minutes >= 5 * 60 -> 10
-            else -> 0
-        }
+        val bonus = restXp(minutes)
         val rest = Rest(LocalDate.now().toString(), minutes)
         hero = hero.copy(
             xp = hero.xp + bonus,
@@ -378,6 +374,13 @@ class VyrStore private constructor(context: Context) {
     companion object {
         const val DAY = 24L * 60 * 60 * 1000
         const val STEPS_PER_MILE = 2000
+
+        /** A full 8-hour Long Rest is worth 15 XP; 5 hours or more, 10. */
+        fun restXp(minutes: Int): Int = when {
+            minutes >= 8 * 60 -> 15
+            minutes >= 5 * 60 -> 10
+            else -> 0
+        }
 
         /** "Re:", "RE:", "Res:", "Resp:", "Fwd: Re:"… */
         private val REPLY = Regex("^\\s*(fwd?:\\s*)?(re|res|resp|aw|sv)\\s*:", RegexOption.IGNORE_CASE)

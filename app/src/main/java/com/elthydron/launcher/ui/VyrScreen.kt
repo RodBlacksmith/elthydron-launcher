@@ -66,8 +66,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 private enum class Kind(val label: String, val hint: String) {
-    QUEST("Quest", "Check the window boards"),
-    REMINDER("Reminder", "Call Catarina at 18:30"),
+    QUEST("Quest", "Don't respawn before…"),
+    REMINDER("Reminder", "Today is the day for…"),
     NOTE("Note → Keep", "Idea for the Moonwake's log…"),
 }
 

@@ -3,7 +3,7 @@
 A personal Android home screen set in Elthydron. Nothing to arrange: every screen has its job.
 
 ## The screens (swipe left and right)
-- **Hero** — level and XP, last night's Long Rest (from Sleep as Android), and the journey from Kur-Taulë to Numbë, walked with your real steps.
+- **Hero** — level and XP, last night's Long Rest (from Sleep as Android), and the Grand Tour of Faedhros, walked with your real steps: 13 stages from Kur-Taulë through Dalvenor, Grentarûn, Khalgrym, Moram and Mîrrhasa, and home again. At sea your steps go 60% further.
 - **Hearth** (home) — your picture or GIF with the clock placed where it covers no faces, Vyr's briefing, and your paths (apps by name). Long-press for settings.
 - **Vyr** — today's events, quests (with XP), reminders, and ravens: the emails that matter from Gmail and Proton, sorted by your rules. Tell Vyr things in the box at the bottom. Notes go to Google Keep.
 - **The Observatory** — real widgets from the apps themselves (Clock, Sleep as Android, weather, Gmail), stacked full width. **Arrange** changes height and order.

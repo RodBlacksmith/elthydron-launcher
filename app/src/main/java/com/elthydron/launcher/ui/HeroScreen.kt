@@ -25,17 +25,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.elthydron.launcher.MainActivity
 import com.elthydron.launcher.data.Levels
+import com.elthydron.launcher.data.Journey
 import com.elthydron.launcher.data.VyrStore
 import com.elthydron.launcher.elth.Body
 import com.elthydron.launcher.ui.theme.LocalFonts
 import com.elthydron.launcher.ui.theme.LocalPalette
 import java.time.LocalDate
 import java.util.Locale
-
-/** The journey you're walking. Distance is a placeholder until it's measured on the Azgaar map. */
-private const val JOURNEY_FROM = "Kur-Taulë"
-private const val JOURNEY_TO = "Numbë"
-private const val JOURNEY_MILES = 60.0
 
 /** The hero's sheet: level and XP, last night's Long Rest, and the journey on foot. */
 @Composable
@@ -84,7 +80,11 @@ fun HeroScreen(act: MainActivity) {
                     Spacer(Modifier.height(8.dp))
                     Bar(hp / 100f, if (hp >= 85) p.accent else p.accent2)
                     Spacer(Modifier.height(4.dp))
-                    DimText(if (hp >= 85) "HP $hp% · fully rested" else "HP $hp%")
+                    val earned = VyrStore.restXp(last.minutes)
+                    DimText(
+                        (if (hp >= 85) "HP $hp% · fully rested" else "HP $hp%") +
+                            (if (earned > 0) " · +$earned XP" else " · no XP under 5 hours")
+                    )
                 }
                 else -> {
                     DimText("No rest recorded yet. When Sleep as Android stops tracking, the night lands here.")
@@ -100,19 +100,20 @@ fun HeroScreen(act: MainActivity) {
         // ---- The journey -----------------------------------------------------------
         SectionLabel("The journey")
         Column(Modifier.fillMaxWidth().glass().padding(14.dp)) {
-            val miles = h.journeySteps.toDouble() / VyrStore.STEPS_PER_MILE
+            val pos = Journey.at(h.journeySteps)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(JOURNEY_FROM, color = p.text, fontFamily = fonts.lore, fontSize = 20.sp)
+                Text(pos.leg.from, color = p.text, fontFamily = fonts.lore, fontSize = 20.sp)
                 Text("  →  ", color = p.textDim, fontFamily = FontFamily.Default)
-                Text(JOURNEY_TO, color = p.text, fontFamily = fonts.lore, fontSize = 20.sp)
+                Text(pos.leg.to, color = p.text, fontFamily = fonts.lore, fontSize = 20.sp)
             }
+            DimText(if (pos.leg.bySea) "By sea · aboard, your steps go 60% further" else "On foot")
             Spacer(Modifier.height(8.dp))
-            Bar((miles / JOURNEY_MILES).toFloat(), p.accent)
+            Bar(pos.fraction, p.accent)
             Spacer(Modifier.height(4.dp))
-            if (miles >= JOURNEY_MILES) {
-                DimText("You've reached $JOURNEY_TO. ${fmt(miles)} miles walked.")
-            } else {
-                DimText("${fmt(miles)} of ${JOURNEY_MILES.toInt()} miles")
+            DimText("${fmt(pos.milesIntoLeg)} of ${pos.leg.miles} miles · stage ${pos.index + 1} of ${Journey.LEGS.size}")
+            DimText("Then: ${pos.next.to}" + if (pos.next.bySea) " (by sea)" else "")
+            if (pos.lap > 0) {
+                DimText(if (pos.lap == 1) "Grand Tour of Faedhros completed once" else "Grand Tour of Faedhros completed ${pos.lap} times")
             }
             Spacer(Modifier.height(6.dp))
             if (!act.stepsAllowed) {
