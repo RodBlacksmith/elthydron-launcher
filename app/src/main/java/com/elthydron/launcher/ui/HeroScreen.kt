@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,7 +57,13 @@ fun HeroScreen(act: MainActivity) {
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         Text(name, color = p.accent, fontFamily = fonts.lore, fontSize = 40.sp)
-        Text("Level ${level.level}", color = p.text, fontFamily = fonts.lore, fontSize = 22.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Level ${level.level}", color = p.text, fontFamily = fonts.lore, fontSize = 22.sp)
+            if (act.vyr.isBlessed(h)) {
+                Spacer(Modifier.width(12.dp))
+                Pill("✦ Blessed", p.accent)
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Bar(level.into.toFloat() / level.needed, p.accent2)
         Spacer(Modifier.height(4.dp))
@@ -69,6 +76,10 @@ fun HeroScreen(act: MainActivity) {
             when {
                 h.sleepStart > 0L -> {
                     Text("Camp is made. Resting since ${hhmm(h.sleepStart)}…", color = p.text, fontFamily = FontFamily.Default)
+                    DimText("Under 30 minutes doesn't count. 5 hours: +10 XP. The full 8: +15 XP and the Blessing.")
+                    TextButton(onClick = { act.vyr.endSleep(System.currentTimeMillis()) }) {
+                        Text("Break camp", color = p.accent)
+                    }
                 }
                 last != null -> {
                     val hp = (last.minutes * 100 / (8 * 60)).coerceIn(0, 100)
@@ -84,7 +95,8 @@ fun HeroScreen(act: MainActivity) {
                     val earned = VyrStore.restXp(last.minutes)
                     DimText(
                         (if (hp >= 85) "HP $hp% · fully rested" else "HP $hp%") +
-                            (if (earned > 0) " · +$earned XP" else " · no XP under 5 hours")
+                            (if (earned > 0) " · +$earned XP" else " · a short rest") +
+                            (if (last.minutes >= 8 * 60) " · ✦ the Blessing" else "")
                     )
                 }
                 else -> {
@@ -123,7 +135,7 @@ fun HeroScreen(act: MainActivity) {
                 }
             } else {
                 Text(
-                    (if (h.dayStart > 0L) "Since your last Long Rest: " else "Today: ") + "$stepsToday steps · ${fmt(stepsToday.toDouble() / VyrStore.STEPS_PER_MILE)} miles",
+                    (if (h.dayStart > 0L) "Since you woke: " else "Today: ") + "$stepsToday steps · ${fmt(stepsToday.toDouble() / VyrStore.STEPS_PER_MILE)} miles",
                     color = p.text,
                     fontSize = 14.sp,
                     fontFamily = FontFamily.Default,

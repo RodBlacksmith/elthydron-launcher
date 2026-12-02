@@ -47,8 +47,10 @@ data class HeroStats(
     val stepXpByDay: Map<String, Int> = emptyMap(),
     val rests: List<Rest> = emptyList(),
     val sleepStart: Long = 0L,
-    /** When the current adventuring day began: the last Long Rest. 0 = by the calendar until the first one. */
+    /** When the current adventuring day began: waking from the last rest. 0 = by the calendar until the first one. */
     val dayStart: Long = 0L,
+    /** The day blessed by a full 8-hour rest, or "" when none is. */
+    val blessedDay: String = "",
 )
 
 /** Levels: 100 XP to reach level 2, 200 more for level 3, 300 more for level 4… */
@@ -248,15 +250,17 @@ class VyrStore private constructor(context: Context) {
     }
 
     /**
-     * The adventuring day: it begins when a Long Rest begins, not at midnight,
-     * and it's named after the morning it leads to.
+     * The adventuring day: it begins when you wake from a rest of 30 minutes or more, not at midnight,
+     * so it follows your shifts. Named by the minute it began, e.g. "2026-12-02T04:30".
      */
     fun dayKey(h: HeroStats = hero): String {
         if (h.dayStart <= 0L) return LocalDate.now().toString()
-        val start = java.time.Instant.ofEpochMilli(h.dayStart).atZone(java.time.ZoneId.systemDefault())
-        val date = if (start.hour >= 12) start.toLocalDate().plusDays(1) else start.toLocalDate()
-        return date.toString()
+        return java.time.Instant.ofEpochMilli(h.dayStart).atZone(java.time.ZoneId.systemDefault())
+            .toLocalDateTime().withSecond(0).withNano(0).toString()
     }
+
+    /** True while the day that began with a full 8-hour rest lasts. */
+    fun isBlessed(h: HeroStats = hero): Boolean = h.blessedDay.isNotEmpty() && h.blessedDay == dayKey(h)
 
     /** A new day: its steps start from zero, and so does the day's step XP. */
     private fun beginDay(h: HeroStats, at: Long): HeroStats {
@@ -277,33 +281,37 @@ class VyrStore private constructor(context: Context) {
         saveHero()
     }
 
-    /**
-     * Camp is made: a Long Rest begins and with it a new day, so the day's steps start again.
-     * A nap less than 16 hours after the day began doesn't end the day.
-     */
+    /** Camp is made. Nothing changes until you wake: only then is it known how long you rested. */
     fun startSleep(at: Long) {
-        val h = hero
-        val newDay = h.dayStart <= 0L || at - h.dayStart >= 16 * HOUR
-        hero = (if (newDay) beginDay(h, at) else h).copy(sleepStart = at)
+        hero = hero.copy(sleepStart = at)
         saveHero()
     }
 
-    /** Ends a night's tracking: 8 hours is a full Long Rest (+15 XP), 5 hours earns +10. */
+    /**
+     * Camp is broken. Under 30 minutes it never happened. From 30 minutes on, a new day begins
+     * and the day's steps start again; 5 hours earns 10 XP, and the full 8 hours earns 15 XP
+     * and the Blessing. A short rest costs nothing: no punishment.
+     */
     fun endSleep(at: Long) {
-        val start = hero.sleepStart
+        val h = hero
+        val start = h.sleepStart
         if (start <= 0L) return
         val minutes = ((at - start) / 60_000L).toInt()
-        if (minutes !in 60..(16 * 60)) {
-            hero = hero.copy(sleepStart = 0L)
+        if (minutes < 30) {
+            hero = h.copy(sleepStart = 0L)
             saveHero()
             return
         }
-        val bonus = restXp(minutes)
+        // Over 16 hours, tracking was most likely left running: a new day, but no reward.
+        val counted = minutes <= 16 * 60
+        val bonus = if (counted) restXp(minutes) else 0
+        val day = beginDay(h, at)
         val rest = Rest(LocalDate.now().toString(), minutes)
-        hero = hero.copy(
-            xp = hero.xp + bonus,
+        hero = day.copy(
+            xp = h.xp + bonus,
             sleepStart = 0L,
-            rests = (listOf(rest) + hero.rests).take(14),
+            rests = (listOf(rest) + h.rests).take(14),
+            blessedDay = if (counted && minutes >= 8 * 60) dayKey(day) else "",
         )
         saveHero()
     }
@@ -353,6 +361,7 @@ class VyrStore private constructor(context: Context) {
                 rests = restsFrom(o.optJSONArray("rests")),
                 sleepStart = o.optLong("sleepStart"),
                 dayStart = o.optLong("dayStart"),
+                blessedDay = o.optString("blessedDay"),
             )
         } catch (e: Exception) {
             HeroStats()
@@ -373,6 +382,7 @@ class VyrStore private constructor(context: Context) {
         o.put("rests", rests)
         o.put("sleepStart", h.sleepStart)
         o.put("dayStart", h.dayStart)
+        o.put("blessedDay", h.blessedDay)
         prefs.edit().putString(K_HERO, o.toString()).apply()
     }
 
@@ -442,7 +452,7 @@ class VyrStore private constructor(context: Context) {
         /** No real day has more steps than this (50 miles). */
         const val MAX_DAY_STEPS = 100_000
 
-        /** A full 8-hour Long Rest is worth 15 XP; 5 hours or more, 10. */
+        /** A full 8-hour rest is worth 15 XP; 5 hours or more, 10; less, nothing. */
         fun restXp(minutes: Int): Int = when {
             minutes >= 8 * 60 -> 15
             minutes >= 5 * 60 -> 10
