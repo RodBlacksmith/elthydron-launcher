@@ -43,7 +43,8 @@ fun HeroScreen(act: MainActivity) {
     val name = act.vault.state.heroName
     val level = Levels.of(h.xp)
     val todayKey = LocalDate.now().toString()
-    val stepsToday = h.stepsByDay[todayKey] ?: 0
+    // Steps belong to the adventuring day, which starts again with each Long Rest.
+    val stepsToday = h.stepsByDay[act.vyr.dayKey(h)] ?: 0
     val askSteps = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { act.refresh() }
 
     Column(
@@ -92,7 +93,7 @@ fun HeroScreen(act: MainActivity) {
             }
             if (h.sleepStart == 0L) {
                 TextButton(onClick = {
-                    if (!Body.makeCamp(ctx)) act.toast("Sleep as Android isn't installed")
+                    if (Body.makeCamp(ctx)) act.vyr.startSleep(System.currentTimeMillis()) else act.toast("Sleep as Android isn't installed")
                 }) { Text("Make camp (start sleep tracking)", color = p.accent) }
             }
         }
@@ -122,7 +123,7 @@ fun HeroScreen(act: MainActivity) {
                 }
             } else {
                 Text(
-                    "Today: $stepsToday steps · ${fmt(stepsToday.toDouble() / VyrStore.STEPS_PER_MILE)} miles",
+                    (if (h.dayStart > 0L) "Since your last Long Rest: " else "Today: ") + "$stepsToday steps · ${fmt(stepsToday.toDouble() / VyrStore.STEPS_PER_MILE)} miles",
                     color = p.text,
                     fontSize = 14.sp,
                     fontFamily = FontFamily.Default,

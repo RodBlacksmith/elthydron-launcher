@@ -47,6 +47,8 @@ data class HeroStats(
     val stepXpByDay: Map<String, Int> = emptyMap(),
     val rests: List<Rest> = emptyList(),
     val sleepStart: Long = 0L,
+    /** When the current adventuring day began: the last Long Rest. 0 = by the calendar until the first one. */
+    val dayStart: Long = 0L,
 )
 
 /** Levels: 100 XP to reach level 2, 200 more for level 3, 300 more for level 4… */
@@ -206,8 +208,10 @@ class VyrStore private constructor(context: Context) {
      * by more than anyone could walk, is a hiccup in the sensor: no steps are added for it.
      */
     fun addStepCounter(counter: Float, boot: Int) {
-        val h = hero
-        val today = LocalDate.now().toString()
+        val now = System.currentTimeMillis()
+        // No rest for 30 hours (or Sleep as Android was forgotten): the day ends anyway.
+        val h = if (hero.dayStart > 0L && now - hero.dayStart > 30 * HOUR) beginDay(hero, now) else hero
+        val today = dayKey(h)
         val restarted = boot >= 0 && h.lastBoot >= 0 && boot != h.lastBoot
         val raw = when {
             h.lastCounter < 0f -> 0
@@ -244,6 +248,24 @@ class VyrStore private constructor(context: Context) {
     }
 
     /**
+     * The adventuring day: it begins when a Long Rest begins, not at midnight,
+     * and it's named after the morning it leads to.
+     */
+    fun dayKey(h: HeroStats = hero): String {
+        if (h.dayStart <= 0L) return LocalDate.now().toString()
+        val start = java.time.Instant.ofEpochMilli(h.dayStart).atZone(java.time.ZoneId.systemDefault())
+        val date = if (start.hour >= 12) start.toLocalDate().plusDays(1) else start.toLocalDate()
+        return date.toString()
+    }
+
+    /** A new day: its steps start from zero, and so does the day's step XP. */
+    private fun beginDay(h: HeroStats, at: Long): HeroStats {
+        val fresh = h.copy(dayStart = at)
+        val key = dayKey(fresh)
+        return fresh.copy(stepsByDay = h.stepsByDay + (key to 0), stepXpByDay = mapOf(key to 0))
+    }
+
+    /**
      * Undoes the sensor hiccups counted before this was fixed: any day above [MAX_DAY_STEPS]
      * can't be real, so it goes back to zero and the journey is rebuilt from the real days.
      */
@@ -255,8 +277,14 @@ class VyrStore private constructor(context: Context) {
         saveHero()
     }
 
+    /**
+     * Camp is made: a Long Rest begins and with it a new day, so the day's steps start again.
+     * A nap less than 16 hours after the day began doesn't end the day.
+     */
     fun startSleep(at: Long) {
-        hero = hero.copy(sleepStart = at)
+        val h = hero
+        val newDay = h.dayStart <= 0L || at - h.dayStart >= 16 * HOUR
+        hero = (if (newDay) beginDay(h, at) else h).copy(sleepStart = at)
         saveHero()
     }
 
@@ -324,6 +352,7 @@ class VyrStore private constructor(context: Context) {
                 stepXpByDay = intMap(o.optJSONObject("stepXp")),
                 rests = restsFrom(o.optJSONArray("rests")),
                 sleepStart = o.optLong("sleepStart"),
+                dayStart = o.optLong("dayStart"),
             )
         } catch (e: Exception) {
             HeroStats()
@@ -343,6 +372,7 @@ class VyrStore private constructor(context: Context) {
         for (r in h.rests) rests.put(JSONObject().put("day", r.day).put("minutes", r.minutes))
         o.put("rests", rests)
         o.put("sleepStart", h.sleepStart)
+        o.put("dayStart", h.dayStart)
         prefs.edit().putString(K_HERO, o.toString()).apply()
     }
 
@@ -403,6 +433,7 @@ class VyrStore private constructor(context: Context) {
 
     companion object {
         const val DAY = 24L * 60 * 60 * 1000
+        const val HOUR = 60L * 60 * 1000
         const val STEPS_PER_MILE = 2000
 
         /** More than this between two readings of the counter is a sensor hiccup (25 miles). */
