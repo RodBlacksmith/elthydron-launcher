@@ -42,7 +42,12 @@ class Body(private val ctx: Context) : SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_STEP_COUNTER && event.values.isNotEmpty()) {
-            VyrStore.get(ctx).addStepCounter(event.values[0])
+            val boot = try {
+                android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+            } catch (e: Exception) {
+                -1
+            }
+            VyrStore.get(ctx).addStepCounter(event.values[0], boot)
         }
     }
 

@@ -41,6 +41,8 @@ data class HeroStats(
     val xp: Int = 0,
     val stepsByDay: Map<String, Int> = emptyMap(),
     val lastCounter: Float = -1f,
+    /** How many times the phone had been switched on when [lastCounter] was read. */
+    val lastBoot: Int = -1,
     val journeySteps: Long = 0L,
     val stepXpByDay: Map<String, Int> = emptyMap(),
     val rests: List<Rest> = emptyList(),
@@ -79,6 +81,10 @@ class VyrStore private constructor(context: Context) {
         private set
     var hero by mutableStateOf(loadHero())
         private set
+
+    init {
+        repairSteps()
+    }
 
     private fun nextId(): Long {
         val id = prefs.getLong("next_id", 1000L)
@@ -194,18 +200,27 @@ class VyrStore private constructor(context: Context) {
         saveHero()
     }
 
-    /** Feeds the phone's step counter (steps since the phone was switched on). */
-    fun addStepCounter(counter: Float) {
+    /**
+     * Feeds the phone's step counter (steps since the phone was switched on).
+     * Only a real restart starts the count again. A counter that slips backwards, or leaps
+     * by more than anyone could walk, is a hiccup in the sensor: no steps are added for it.
+     */
+    fun addStepCounter(counter: Float, boot: Int) {
         val h = hero
         val today = LocalDate.now().toString()
-        val delta = when {
+        val restarted = boot >= 0 && h.lastBoot >= 0 && boot != h.lastBoot
+        val raw = when {
             h.lastCounter < 0f -> 0
+            restarted -> counter.toInt()
             counter >= h.lastCounter -> (counter - h.lastCounter).toInt()
-            else -> counter.toInt() // the phone restarted and the counter began again
+            // Older data without the restart count: only a small counter can be a fresh start.
+            h.lastBoot < 0 && counter <= MAX_STEP_JUMP -> counter.toInt()
+            else -> 0
         }
-        if (delta == 0 && h.lastCounter >= 0f) {
-            if (counter != h.lastCounter) {
-                hero = h.copy(lastCounter = counter)
+        val delta = if (raw in 1..MAX_STEP_JUMP) raw else 0
+        if (delta == 0) {
+            if (counter != h.lastCounter || boot != h.lastBoot) {
+                hero = h.copy(lastCounter = counter, lastBoot = boot)
                 saveHero()
             }
             return
@@ -220,10 +235,23 @@ class VyrStore private constructor(context: Context) {
         hero = h.copy(
             xp = h.xp + bonus,
             lastCounter = counter,
+            lastBoot = boot,
             stepsByDay = recentDays,
             journeySteps = h.journeySteps + delta,
             stepXpByDay = mapOf(today to earnedToday + bonus),
         )
+        saveHero()
+    }
+
+    /**
+     * Undoes the sensor hiccups counted before this was fixed: any day above [MAX_DAY_STEPS]
+     * can't be real, so it goes back to zero and the journey is rebuilt from the real days.
+     */
+    private fun repairSteps() {
+        val h = hero
+        if (h.stepsByDay.values.none { it > MAX_DAY_STEPS }) return
+        val days = h.stepsByDay.mapValues { (_, v) -> if (v > MAX_DAY_STEPS) 0 else v }
+        hero = h.copy(stepsByDay = days, journeySteps = days.values.sum().toLong())
         saveHero()
     }
 
@@ -291,6 +319,7 @@ class VyrStore private constructor(context: Context) {
                 xp = o.optInt("xp"),
                 stepsByDay = intMap(o.optJSONObject("steps")),
                 lastCounter = o.optDouble("lastCounter", -1.0).toFloat(),
+                lastBoot = o.optInt("lastBoot", -1),
                 journeySteps = o.optLong("journey"),
                 stepXpByDay = intMap(o.optJSONObject("stepXp")),
                 rests = restsFrom(o.optJSONArray("rests")),
@@ -307,6 +336,7 @@ class VyrStore private constructor(context: Context) {
         o.put("xp", h.xp)
         o.put("steps", JSONObject(h.stepsByDay))
         o.put("lastCounter", h.lastCounter.toDouble())
+        o.put("lastBoot", h.lastBoot)
         o.put("journey", h.journeySteps)
         o.put("stepXp", JSONObject(h.stepXpByDay))
         val rests = JSONArray()
@@ -374,6 +404,12 @@ class VyrStore private constructor(context: Context) {
     companion object {
         const val DAY = 24L * 60 * 60 * 1000
         const val STEPS_PER_MILE = 2000
+
+        /** More than this between two readings of the counter is a sensor hiccup (25 miles). */
+        const val MAX_STEP_JUMP = 50_000
+
+        /** No real day has more steps than this (50 miles). */
+        const val MAX_DAY_STEPS = 100_000
 
         /** A full 8-hour Long Rest is worth 15 XP; 5 hours or more, 10. */
         fun restXp(minutes: Int): Int = when {
