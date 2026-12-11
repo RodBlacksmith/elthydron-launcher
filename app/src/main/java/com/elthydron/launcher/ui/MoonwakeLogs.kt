@@ -227,7 +227,12 @@ private fun LogEntry(act: MainActivity, rest: Rest, zone: ZoneId) {
                 "saa" -> " · Sleep as Android"
                 else -> ""
             }
-            DimText(times + hm(rest.minutes) + how)
+            val topped = when (rest.topUps) {
+                0 -> ""
+                1 -> " · topped up"
+                else -> " · topped up ×${rest.topUps}"
+            }
+            DimText(times + hm(rest.minutes) + " slept" + how + topped)
             if (rest.end > 0L) {
                 Spacer(Modifier.height(5.dp))
                 NightStrip(rest, zone, if (blessed) p.accent else p.accent2, p.textDim)

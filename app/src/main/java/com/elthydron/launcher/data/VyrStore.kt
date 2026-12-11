@@ -40,7 +40,15 @@ data class RavenRule(
  * [source]: "camp" (made and broken by hand), "dreamvow" (worked out from when the phone was last used),
  * "saa" (Sleep as Android).
  */
-data class Rest(val day: String, val minutes: Int, val start: Long = 0L, val end: Long = 0L, val source: String = "")
+data class Rest(
+    val day: String,
+    val minutes: Int,
+    val start: Long = 0L,
+    val end: Long = 0L,
+    val source: String = "",
+    /** How many naps topped this rest up (rests begun within 2 hours of waking from it). */
+    val topUps: Int = 0,
+)
 
 data class HeroStats(
     val xp: Int = 0,
@@ -317,6 +325,12 @@ class VyrStore private constructor(context: Context) {
             saveHero()
             return false
         }
+        // A rest begun within 2 hours of waking tops up that rest instead of starting a new day.
+        val previous = topUpTarget(start)
+        if (previous != null) {
+            topUp(previous, end, minutes)
+            return true
+        }
         // Over 16 hours, tracking was most likely left running: logged, but no reward.
         val counted = minutes <= 16 * 60
         val bonus = if (counted) restXp(minutes) else 0
@@ -332,6 +346,37 @@ class VyrStore private constructor(context: Context) {
         )
         saveHero()
         return true
+    }
+
+    /**
+     * Back to sleep soon after waking: the nap joins the rest before it. The time slept adds up
+     * (the time awake between doesn't), the XP is brought up to what the total is worth, the
+     * Blessing comes if the total reaches 8 hours, and the day and its steps carry on.
+     */
+    private fun topUp(previous: Rest, end: Long, minutes: Int) {
+        val h = hero
+        val total = previous.minutes + minutes
+        val before = if (previous.minutes <= 16 * 60) restXp(previous.minutes) else 0
+        val after = if (total <= 16 * 60) restXp(total) else 0
+        val endDate = java.time.Instant.ofEpochMilli(end).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val merged = previous.copy(
+            day = endDate.toString(),
+            minutes = total,
+            end = end,
+            topUps = previous.topUps + 1,
+        )
+        hero = h.copy(
+            xp = h.xp + (after - before).coerceAtLeast(0),
+            rests = keepQuarter(h.rests.map { if (it == previous) merged else it }),
+            blessedDay = if (total in (8 * 60)..(16 * 60)) dayKey(h) else h.blessedDay,
+        )
+        saveHero()
+    }
+
+    /** The rest a rest beginning at [start] would top up, if it begins within 2 hours of waking from it. */
+    fun topUpTarget(start: Long): Rest? {
+        val previous = hero.rests.firstOrNull { it.end > 0L } ?: return null
+        return if (start >= previous.end && start - previous.end <= TOP_UP_WINDOW) previous else null
     }
 
     /** Strikes a rest from the logs, and takes back the XP it gave. */
@@ -425,7 +470,7 @@ class VyrStore private constructor(context: Context) {
         for (r in h.rests) {
             rests.put(
                 JSONObject().put("day", r.day).put("minutes", r.minutes)
-                    .put("start", r.start).put("end", r.end).put("source", r.source)
+                    .put("start", r.start).put("end", r.end).put("source", r.source).put("topUps", r.topUps)
             )
         }
         o.put("rests", rests)
@@ -452,7 +497,10 @@ class VyrStore private constructor(context: Context) {
         val out = ArrayList<Rest>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            out += Rest(o.optString("day"), o.optInt("minutes"), o.optLong("start"), o.optLong("end"), o.optString("source"))
+            out += Rest(
+                o.optString("day"), o.optInt("minutes"), o.optLong("start"), o.optLong("end"),
+                o.optString("source"), o.optInt("topUps"),
+            )
         }
         return out
     }
@@ -494,6 +542,9 @@ class VyrStore private constructor(context: Context) {
     companion object {
         const val DAY = 24L * 60 * 60 * 1000
         const val HOUR = 60L * 60 * 1000
+
+        /** A rest begun this soon after waking joins the one before it. */
+        const val TOP_UP_WINDOW = 2 * HOUR
         const val STEPS_PER_MILE = 2000
 
         /** More than this between two readings of the counter is a sensor hiccup (25 miles). */

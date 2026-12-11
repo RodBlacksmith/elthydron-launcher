@@ -81,7 +81,10 @@ fun HeroScreen(act: MainActivity, onOpenLogs: () -> Unit) {
             when {
                 h.sleepStart > 0L -> {
                     Text("Camp is made. Resting since ${hhmm(h.sleepStart)}…", color = p.text, fontFamily = FontFamily.Default)
-                    DimText("Under 30 minutes doesn't count. 5 hours: +10 XP. The full 8: +15 XP and the Blessing.")
+                    DimText(
+                        "Under 30 minutes doesn't count. 5 hours: +10 XP. The full 8: +15 XP and the Blessing. " +
+                            "Back to sleep within 2 hours of waking tops up the last rest."
+                    )
                     TextButton(onClick = { act.vyr.endSleep(System.currentTimeMillis()) }) {
                         Text("Break camp", color = p.accent)
                     }

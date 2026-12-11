@@ -88,6 +88,7 @@ fun DreamvowDialog(act: MainActivity, onDone: () -> Unit) {
             val h = s.minutes / 60
             val m = s.minutes % 60
             val xp = if (s.minutes <= 16 * 60) VyrStore.restXp(s.minutes) else 0
+            val target = act.vyr.topUpTarget(s.from)
             AlertDialog(
                 onDismissRequest = onDone,
                 title = { Text("You haven't touched the totem since ${hhmm(s.from)}.") },
@@ -96,6 +97,14 @@ fun DreamvowDialog(act: MainActivity, onDone: () -> Unit) {
                         "Untouched until ${hhmm(s.to)} · ${h}h ${m}m" +
                             (if (s.wakes.isNotEmpty()) "\n(with a short wake at ${s.wakes.joinToString(", ") { hhmm(it) }})" else "") +
                             "\n" + when {
+                                target != null -> {
+                                    val total = target.minutes + s.minutes
+                                    val gain = (if (total <= 16 * 60) VyrStore.restXp(total) else 0) -
+                                        (if (target.minutes <= 16 * 60) VyrStore.restXp(target.minutes) else 0)
+                                    "Tops up your last rest to ${total / 60}h ${total % 60}m" +
+                                        (if (gain > 0) ": +$gain XP" else "") +
+                                        (if (total in (8 * 60)..(16 * 60)) " and the Blessing." else ".")
+                                }
                                 s.minutes >= 8 * 60 && xp > 0 -> "+15 XP and the Blessing."
                                 xp > 0 -> "+$xp XP."
                                 else -> "A short rest: no XP, but a new day."
