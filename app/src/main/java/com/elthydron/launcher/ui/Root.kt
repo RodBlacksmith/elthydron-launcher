@@ -64,6 +64,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
     var settingsOpen by remember { mutableStateOf(false) }
     var widgetPickerOpen by remember { mutableStateOf(false) }
     var stoneOpen by remember { mutableStateOf(false) }
+    var logsOpen by remember { mutableStateOf(false) }
 
     // Home while already home: close everything and return to the Hearth.
     LaunchedEffect(homeEvents) {
@@ -74,6 +75,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
         settingsOpen = false
         widgetPickerOpen = false
         stoneOpen = false
+        logsOpen = false
         if (pager.currentPage != PAGE_HEARTH) pager.animateScrollToPage(PAGE_HEARTH)
     }
 
@@ -95,6 +97,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
             widgetPickerOpen -> widgetPickerOpen = false
             folder != null -> folder = null
             stoneOpen -> stoneOpen = false
+            logsOpen -> logsOpen = false
             settingsOpen -> settingsOpen = false
             pager.currentPage != PAGE_HEARTH -> scope.launch { pager.animateScrollToPage(PAGE_HEARTH) }
             else -> {}
@@ -120,7 +123,7 @@ fun Root(act: MainActivity, homeEvents: Int) {
             beyondViewportPageCount = 1,
         ) { page ->
             when (page) {
-                PAGE_HERO -> HeroScreen(act)
+                PAGE_HERO -> HeroScreen(act, onOpenLogs = { logsOpen = true })
                 PAGE_HEARTH -> HearthScreen(
                     act = act,
                     onOpenArchive = { archiveOpen = true },
@@ -150,6 +153,10 @@ fun Root(act: MainActivity, homeEvents: Int) {
                     archiveOpen = true
                 },
             )
+        }
+
+        if (logsOpen) {
+            MoonwakeLogsOverlay(act = act, onClose = { logsOpen = false })
         }
 
         if (stoneOpen) {

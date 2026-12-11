@@ -61,7 +61,7 @@ class Body(private val ctx: Context) : SensorEventListener {
             val store = VyrStore.get(context)
             val now = System.currentTimeMillis()
             when {
-                action.endsWith("SLEEP_TRACKING_STARTED") -> store.startSleep(now)
+                action.endsWith("SLEEP_TRACKING_STARTED") -> store.startSleep(now, "saa")
                 action.endsWith("SLEEP_TRACKING_STOPPED") || action.endsWith("ALARM_ALERT_DISMISS") -> store.endSleep(now)
             }
         }

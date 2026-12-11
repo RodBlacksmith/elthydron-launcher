@@ -110,6 +110,9 @@ class MainActivity : ComponentActivity() {
     var stepsAllowed by mutableStateOf(false)
         private set
     var batteryFree by mutableStateOf(false)
+
+    /** Whether the Dreamvow can read when the phone was last used (Usage access). */
+    var totemAccess by mutableStateOf(false)
         private set
     var hearthScan by mutableStateOf<FaceScan?>(null)
         private set
@@ -177,6 +180,7 @@ class MainActivity : ComponentActivity() {
         ravensEnabled = RavenListener.isEnabled(this)
         calendarAllowed = CalendarReader.hasPermission(this)
         stepsAllowed = body.hasStepPermission()
+        totemAccess = com.elthydron.launcher.elth.Totem.hasAccess(this)
         batteryFree = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
         if (stepsAllowed) body.startSteps()
         val am = getSystemService(ALARM_SERVICE) as AlarmManager

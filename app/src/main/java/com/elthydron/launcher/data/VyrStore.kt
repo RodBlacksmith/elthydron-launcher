@@ -35,7 +35,12 @@ data class RavenRule(
     val action: RuleAction,
 )
 
-data class Rest(val day: String, val minutes: Int)
+/**
+ * One rest in the Moonwake Logs. [start] and [end] are 0 for rests recorded before they were kept.
+ * [source]: "camp" (made and broken by hand), "dreamvow" (worked out from when the phone was last used),
+ * "saa" (Sleep as Android).
+ */
+data class Rest(val day: String, val minutes: Int, val start: Long = 0L, val end: Long = 0L, val source: String = "")
 
 data class HeroStats(
     val xp: Int = 0,
@@ -47,6 +52,8 @@ data class HeroStats(
     val stepXpByDay: Map<String, Int> = emptyMap(),
     val rests: List<Rest> = emptyList(),
     val sleepStart: Long = 0L,
+    /** Who made the camp that's running: "camp" or "saa". */
+    val sleepSource: String = "camp",
     /** When the current adventuring day began: waking from the last rest. 0 = by the calendar until the first one. */
     val dayStart: Long = 0L,
     /** The day blessed by a full 8-hour rest, or "" when none is. */
@@ -282,38 +289,74 @@ class VyrStore private constructor(context: Context) {
     }
 
     /** Camp is made. Nothing changes until you wake: only then is it known how long you rested. */
-    fun startSleep(at: Long) {
-        hero = hero.copy(sleepStart = at)
+    fun startSleep(at: Long, source: String = "camp") {
+        if (hero.sleepStart > 0L) return
+        hero = hero.copy(sleepStart = at, sleepSource = source)
         saveHero()
     }
 
-    /**
-     * Camp is broken. Under 30 minutes it never happened. From 30 minutes on, a new day begins
-     * and the day's steps start again; 5 hours earns 10 XP, and the full 8 hours earns 15 XP
-     * and the Blessing. A short rest costs nothing: no punishment.
-     */
+    /** Camp is broken (by hand, or by Sleep as Android stopping). */
     fun endSleep(at: Long) {
         val h = hero
         val start = h.sleepStart
         if (start <= 0L) return
-        val minutes = ((at - start) / 60_000L).toInt()
-        if (minutes < 30) {
-            hero = h.copy(sleepStart = 0L)
+        hero = h.copy(sleepStart = 0L)
+        recordRest(start, at, h.sleepSource)
+    }
+
+    /**
+     * Writes a rest into the Moonwake Logs. Under 30 minutes it never happened. From 30 minutes on,
+     * waking begins a new day and the day's steps start again; 5 hours earns 10 XP, and the full
+     * 8 hours earns 15 XP and the Blessing. A short rest costs nothing: no punishment.
+     * Returns false when it wasn't recorded (too short, or it overlaps a rest already logged).
+     */
+    fun recordRest(start: Long, end: Long, source: String): Boolean {
+        val h = hero
+        val minutes = ((end - start) / 60_000L).toInt()
+        if (minutes < 30 || overlapsLogged(start, end)) {
             saveHero()
-            return
+            return false
         }
-        // Over 16 hours, tracking was most likely left running: a new day, but no reward.
+        // Over 16 hours, tracking was most likely left running: logged, but no reward.
         val counted = minutes <= 16 * 60
         val bonus = if (counted) restXp(minutes) else 0
-        val day = beginDay(h, at)
-        val rest = Rest(LocalDate.now().toString(), minutes)
-        hero = day.copy(
+        // Only a rest that ends after today began starts a new day.
+        val newDay = end > h.dayStart
+        val base = if (newDay) beginDay(h, end) else h
+        val endDate = java.time.Instant.ofEpochMilli(end).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val rest = Rest(endDate.toString(), minutes, start, end, source)
+        hero = base.copy(
             xp = h.xp + bonus,
-            sleepStart = 0L,
-            rests = (listOf(rest) + h.rests).take(14),
-            blessedDay = if (counted && minutes >= 8 * 60) dayKey(day) else "",
+            rests = keepQuarter(listOf(rest) + h.rests),
+            blessedDay = if (newDay && counted && minutes >= 8 * 60) dayKey(base) else h.blessedDay,
         )
         saveHero()
+        return true
+    }
+
+    /** Strikes a rest from the logs, and takes back the XP it gave. */
+    fun strikeRest(rest: Rest) {
+        val h = hero
+        val counted = rest.minutes <= 16 * 60
+        val give = if (counted) restXp(rest.minutes) else 0
+        hero = h.copy(
+            xp = (h.xp - give).coerceAtLeast(0),
+            rests = h.rests.filterNot { it == rest },
+        )
+        saveHero()
+    }
+
+    /** True when [start]..[end] overlaps a rest already in the logs. */
+    fun overlapsLogged(start: Long, end: Long): Boolean =
+        hero.rests.any { it.end > 0L && start < it.end && end > it.start }
+
+    /** The Moonwake Logs keep three months, newest first. */
+    private fun keepQuarter(rests: List<Rest>): List<Rest> {
+        val cutoff = System.currentTimeMillis() - 92 * DAY
+        return rests
+            .sortedByDescending { if (it.end > 0L) it.end else 0L }
+            .filter { it.end == 0L || it.end >= cutoff }
+            .take(200)
     }
 
     // ---- Saving --------------------------------------------------------------------
@@ -360,6 +403,7 @@ class VyrStore private constructor(context: Context) {
                 stepXpByDay = intMap(o.optJSONObject("stepXp")),
                 rests = restsFrom(o.optJSONArray("rests")),
                 sleepStart = o.optLong("sleepStart"),
+                sleepSource = o.optString("sleepSource", "camp"),
                 dayStart = o.optLong("dayStart"),
                 blessedDay = o.optString("blessedDay"),
             )
@@ -378,9 +422,15 @@ class VyrStore private constructor(context: Context) {
         o.put("journey", h.journeySteps)
         o.put("stepXp", JSONObject(h.stepXpByDay))
         val rests = JSONArray()
-        for (r in h.rests) rests.put(JSONObject().put("day", r.day).put("minutes", r.minutes))
+        for (r in h.rests) {
+            rests.put(
+                JSONObject().put("day", r.day).put("minutes", r.minutes)
+                    .put("start", r.start).put("end", r.end).put("source", r.source)
+            )
+        }
         o.put("rests", rests)
         o.put("sleepStart", h.sleepStart)
+        o.put("sleepSource", h.sleepSource)
         o.put("dayStart", h.dayStart)
         o.put("blessedDay", h.blessedDay)
         prefs.edit().putString(K_HERO, o.toString()).apply()
@@ -402,7 +452,7 @@ class VyrStore private constructor(context: Context) {
         val out = ArrayList<Rest>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            out += Rest(o.optString("day"), o.optInt("minutes"))
+            out += Rest(o.optString("day"), o.optInt("minutes"), o.optLong("start"), o.optLong("end"), o.optString("source"))
         }
         return out
     }

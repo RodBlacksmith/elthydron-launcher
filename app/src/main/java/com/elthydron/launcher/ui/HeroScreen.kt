@@ -18,6 +18,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,7 +40,7 @@ import java.util.Locale
 
 /** The hero's sheet: level and XP, last night's Long Rest, and the journey on foot. */
 @Composable
-fun HeroScreen(act: MainActivity) {
+fun HeroScreen(act: MainActivity, onOpenLogs: () -> Unit) {
     val p = LocalPalette.current
     val fonts = LocalFonts.current
     val ctx = LocalContext.current
@@ -71,6 +75,7 @@ fun HeroScreen(act: MainActivity) {
 
         // ---- Long rest -------------------------------------------------------------
         SectionLabel("Long rest")
+        var dreamvow by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxWidth().glass().padding(14.dp)) {
             val last = h.rests.firstOrNull()
             when {
@@ -100,14 +105,23 @@ fun HeroScreen(act: MainActivity) {
                     )
                 }
                 else -> {
-                    DimText("No rest recorded yet. When Sleep as Android stops tracking, the night lands here.")
+                    DimText("No rest logged yet. Make camp when you lie down, or touch Dreamvow when you wake.")
                 }
             }
             if (h.sleepStart == 0L) {
-                TextButton(onClick = {
-                    if (Body.makeCamp(ctx)) act.vyr.startSleep(System.currentTimeMillis()) else act.toast("Sleep as Android isn't installed")
-                }) { Text("Make camp (start sleep tracking)", color = p.accent) }
+                Row {
+                    TextButton(onClick = { act.vyr.startSleep(System.currentTimeMillis(), "camp") }) {
+                        Text("Make camp", color = p.accent)
+                    }
+                    TextButton(onClick = { dreamvow = true }) {
+                        Text("Dreamvow", color = p.accent)
+                    }
+                }
             }
+            TextButton(onClick = onOpenLogs) { Text("Moonwake Logs", color = p.text) }
+        }
+        if (dreamvow) {
+            DreamvowDialog(act, onDone = { dreamvow = false })
         }
 
         // ---- The journey -----------------------------------------------------------

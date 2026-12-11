@@ -3,7 +3,7 @@
 A personal Android home screen set in Elthydron. Nothing to arrange: every screen has its job.
 
 ## The screens (swipe left and right)
-- **Hero** — level and XP, your last rest (from Sleep as Android: under 30 minutes is ignored; from 30 minutes a new day begins and your step count starts again; 5 hours earns 10 XP; the full 8 earns 15 XP and the Blessing), and the Grand Tour of Faedhros, walked with your real steps: 13 stages from Kur-Taulë through Dalvenor, Grentarûn, Khalgrym, Moram and Mîrrhasa, and home again. At sea your steps go 60% further.
+- **Hero** — level and XP, your last rest (Make camp and Break camp by hand, or the Dreamvow when you passed out: it finds the stretch the phone went untouched, using Usage access, and asks if that was your rest. All rests go into the Moonwake Logs, three months back. Rules: under 30 minutes is ignored; from 30 minutes a new day begins and your step count starts again; 5 hours earns 10 XP; the full 8 earns 15 XP and the Blessing), and the Grand Tour of Faedhros, walked with your real steps: 13 stages from Kur-Taulë through Dalvenor, Grentarûn, Khalgrym, Moram and Mîrrhasa, and home again. At sea your steps go 60% further.
 - **Hearth** (home) — your picture or GIF with the clock placed where it covers no faces, Vyr's briefing, and your paths (apps by name). Long-press for settings.
 - **Vyr** — today's events, quests (with XP), reminders, and ravens: the emails that matter from Gmail and Proton, sorted by your rules. Tell Vyr things in the box at the bottom. Notes go to Google Keep.
 - **The Observatory** — real widgets from the apps themselves (Clock, Sleep as Android, weather, Gmail), stacked full width. **Arrange** changes height and order.
