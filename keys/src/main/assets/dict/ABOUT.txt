@@ -1,0 +1,8 @@
+Word lists for Elthydron Keys.
+
+en.txt and pt.txt are built from Hermit Dave's FrequencyWords (2018 lists, from OpenSubtitles 2018):
+https://github.com/hermitdave/FrequencyWords
+The word lists are licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+They were cleaned for the keyboard (see tools/make_dicts.py): odd tokens removed, and English
+contractions put back together with estimated frequencies. These adapted lists are shared under
+the same licence.

@@ -1,4 +1,4 @@
-name: Build Elthydron Launcher
+name: Build Elthydron Launcher and Keys
 
 on:
   push:
@@ -41,14 +41,18 @@ jobs:
       - name: Build the app
         run: gradle assembleRelease --stacktrace
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk elthydron-launcher-${{ github.run_number }}.apk
+      - name: Name the APKs
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk elthydron-launcher-${{ github.run_number }}.apk
+          cp keys/build/outputs/apk/release/keys-release.apk elthydron-keys-${{ github.run_number }}.apk
 
       - name: Publish as a release (download link for the phone)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Elthydron Launcher, build ${{ github.run_number }}
+          name: Elthydron Launcher and Keys, build ${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
-          files: elthydron-launcher-${{ github.run_number }}.apk
+          files: |
+            elthydron-launcher-${{ github.run_number }}.apk
+            elthydron-keys-${{ github.run_number }}.apk
           make_latest: true

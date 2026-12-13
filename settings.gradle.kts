@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ElthydronLauncher"
 include(":app")
+include(":keys")

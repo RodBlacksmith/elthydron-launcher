@@ -29,3 +29,19 @@ Every new build installs over the old one and keeps everything.
 
 ## Web shortcuts
 Chrome's **Add to Home screen** now lands in the Archive. Shortcuts named like Elthydron, Azgaar or Armoria join The Weave on their own.
+
+
+## Elthydron Keys
+
+A one-handed T9 keyboard, as on the old Nokias, in the `keys` module. It's a separate app
+(`elthydron-keys-N.apk` on each release page) so it works in every app, whatever the launcher.
+
+- 2–9 type a word with one press per letter; `*` shows the next word for the same keys; `0` is a space;
+  `1` gives . , ? ! between words and ' or - inside one (don't, diz-me); `#` switches Portuguese ⇄ English.
+- Two quick rows: `. , ! ? : ' - @` and ↵.
+- Hold a key for its number; hold ⌫ to clear the word before. "Spell it" teaches it a new word by multi-tap.
+- It remembers the word you last chose for the same keys. Nothing is learnt in password boxes or incognito.
+- Narrowed to your thumb's side (swap with ⇆), Faedhros or Varxarion look, a buzz on every key (harder on 5).
+
+Word lists: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave
+(OpenSubtitles 2018), CC BY-SA 4.0, cleaned with `tools/make_dicts.py`.
