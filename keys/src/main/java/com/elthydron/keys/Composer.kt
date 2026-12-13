@@ -347,6 +347,14 @@ class Composer(
         }
     }
 
+    /** An emoji (or anything else) from the panel: finishes the word, then adds it as it is. */
+    fun insert(text: String) {
+        autoSpace = false
+        finishAll()
+        autoSpace = false
+        editor.commit(text)
+    }
+
     fun enter() {
         val hadAuto = autoSpace
         autoSpace = false

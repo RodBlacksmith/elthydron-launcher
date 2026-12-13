@@ -48,6 +48,12 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
     val look = mutableStateOf(Look("pt", Mode.T9, Case.AUTO, Case.UPPER, emptyList(), 0, false, false, false, true))
     val prefs = mutableStateOf(KeysPrefs())
 
+    /** The emoji you used last, newest first. */
+    val recentEmoji = mutableStateOf<List<String>>(emptyList())
+
+    /** Goes up each time a text box opens, so the keypad comes back in place of the emoji. */
+    val session = androidx.compose.runtime.mutableIntStateOf(0)
+
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         prefs.value = KeysPrefs.load(this)
         if (key == "forget") {
@@ -76,8 +82,23 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
                 ic.commitText("", 1)
+                return
+            }
+            val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+            if (before.isEmpty()) {
+                // Nothing before the cursor: let the app decide (some delete a contact chip, etc.).
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                return
+            }
+            if (count == 1) {
+                // One whole character as you see it: a family emoji or a flag goes in one press.
+                val it = android.icu.text.BreakIterator.getCharacterInstance()
+                it.setText(before)
+                val start = it.preceding(before.length).coerceAtLeast(0)
+                ic.deleteSurroundingText(before.length - start, 0)
             } else {
-                ic.deleteSurroundingTextInCodePoints(count, 0)
+                ic.deleteSurroundingText(count, 0)
             }
         }
 
@@ -104,6 +125,8 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         savedState.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         prefs.value = KeysPrefs.load(this)
+        recentEmoji.value = getSharedPreferences(KeysPrefs.FILE, Context.MODE_PRIVATE)
+            .getString("recentEmoji", "").orEmpty().split('\n').filter { it.isNotEmpty() }
         getSharedPreferences(KeysPrefs.FILE, Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefsListener)
         composer = Composer(editor, { lexicons[it] }, { lang -> saveLearned(lang) })
         // The word lists load in the background: the current language first.
@@ -149,6 +172,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
             else -> Mode.T9
         }
         composer.start(prefs.value.lang, mode)
+        if (!restarting) session.intValue++
         val incognito = ((editorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
         composer.learning = !password && !incognito
         composer.autoCapitals = cls == InputType.TYPE_CLASS_TEXT && variation !in setOf(
@@ -197,6 +221,15 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
             ic?.endBatchEdit()
         }
         refreshLook()
+    }
+
+    /** An emoji from the panel: typed, and moved to the front of the recent ones. */
+    fun emoji(e: String) {
+        act { insert(e) }
+        val list = (listOf(e) + recentEmoji.value.filter { it != e }).take(32)
+        recentEmoji.value = list
+        getSharedPreferences(KeysPrefs.FILE, Context.MODE_PRIVATE).edit()
+            .putString("recentEmoji", list.joinToString("\n")).apply()
     }
 
     /** Held a word in the bar and confirmed: it's forgotten. */

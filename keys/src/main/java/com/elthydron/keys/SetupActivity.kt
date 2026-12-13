@@ -165,7 +165,7 @@ class SetupActivity : ComponentActivity() {
                     "Hold a key for its number. Hold ⌫ to clear the word before.",
                     "No word fits? Tap \"Spell it\", spell it the old way, then 0: it's learnt.",
                     "⇧ : Abc → abc → ABC.   mode: T9 → Abc (multi-tap) → 123.",
-                    "The quick row: . , ! ? : ' - @ and ↵, one tap each.",
+                    "The quick row: . , ! ? : ' - @ and ↵, one tap each. ☺ opens the emoji (and the old text faces); 123 abc brings the keys back.",
                     ". , ! ? : bring their own space; ⌫ right after takes just the space away.",
                     "It remembers the word you last chose for the same keys, like the old phones did.",
                     "A wrong word in the bar? Hold it, then tap again: it's forgotten (spell it again to bring it back).",

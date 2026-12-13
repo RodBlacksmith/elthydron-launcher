@@ -64,16 +64,28 @@ fun KeyboardUi(service: KeysService) {
             .padding(bottom = 6.dp)
     ) {
         val k = prefs.scale.coerceIn(0.6f, 1.2f)
+        var emojiOpen by remember { mutableStateOf(false) }
+        val session by service.session
+        LaunchedEffect(session) { emojiOpen = false }
+        // The emoji panel takes exactly the keypad's place, so nothing jumps.
+        val padHeight = ((34 + 34 + 42 + 54 * 4) * k + 4 * 6).dp
         WordBar(service, look, p)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
             // Smaller keys sit closer to your thumb; the space they free goes next to the side buttons.
             val pad = (0.81f * (1f - k)).coerceAtLeast(0f)
+            val main: @Composable (Modifier) -> Unit = { m ->
+                if (emojiOpen) {
+                    EmojiPanel(service, p, k, padHeight, onClose = { emojiOpen = false }, modifier = m)
+                } else {
+                    Keypad(service, look, p, digits, k, m, onEmoji = { emojiOpen = true })
+                }
+            }
             if (prefs.hand == "right") {
                 SideColumn(service, p, k, Modifier.weight(0.19f))
                 if (pad > 0f) Spacer(Modifier.weight(pad))
-                Keypad(service, look, p, digits, k, Modifier.weight(0.81f * k))
+                main(Modifier.weight(0.81f * k))
             } else {
-                Keypad(service, look, p, digits, k, Modifier.weight(0.81f * k))
+                main(Modifier.weight(0.81f * k))
                 if (pad > 0f) Spacer(Modifier.weight(pad))
                 SideColumn(service, p, k, Modifier.weight(0.19f))
             }
@@ -201,7 +213,7 @@ private fun Chip(
 
 /** The quick marks, the controls, and the twelve keys. */
 @Composable
-private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: FontFamily, k: Float, modifier: Modifier) {
+private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: FontFamily, k: Float, modifier: Modifier, onEmoji: () -> Unit) {
     val gap = 4.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         Row(Modifier.fillMaxWidth().height((34 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -209,7 +221,8 @@ private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: Fon
         }
         Row(Modifier.fillMaxWidth().height((34 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
             for (mark in QUICK_BOTTOM) QuickKey(service, mark, p, k, Modifier.weight(1f)) { service.act { symbol(mark) } }
-            QuickKey(service, "↵", p, k, Modifier.weight(2f), strong = true) { service.act { enter() } }
+            QuickKey(service, "☺", p, k, Modifier.weight(1f)) { onEmoji() }
+            QuickKey(service, "↵", p, k, Modifier.weight(1f), strong = true) { service.act { enter() } }
         }
         Row(Modifier.fillMaxWidth().height((42 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
             ControlKey(caseLabel(look.shownCase, look.case), "⇧", p, k) { service.act { cycleCase() } }
