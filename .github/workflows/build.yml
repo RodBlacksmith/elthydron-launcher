@@ -38,13 +38,36 @@ jobs:
             git push
           fi
 
-      - name: Build the app
+      # The keyboard's signing key lives only in the KEYS_SIGNING secret (password, then the key).
+      - name: The keyboard's signing key
+        env:
+          KEYS_SIGNING: ${{ secrets.KEYS_SIGNING }}
+        run: |
+          if [ -n "$KEYS_SIGNING" ]; then
+            PW=$(printf '%s\n' "$KEYS_SIGNING" | tr -d '\r' | sed -n 1p | tr -d ' ')
+            echo "::add-mask::$PW"
+            printf '%s\n' "$KEYS_SIGNING" | tr -d '\r ' | sed -n 2p | base64 -d > keys/keys.p12
+            echo "KEYS_STORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+          else
+            echo "No KEYS_SIGNING secret yet: the keyboard won't be released this time."
+          fi
+
+      - name: Build the apps
         run: gradle assembleRelease --stacktrace
 
       - name: Name the APKs
         run: |
           cp app/build/outputs/apk/release/app-release.apk elthydron-launcher-${{ github.run_number }}.apk
-          cp keys/build/outputs/apk/release/keys-release.apk elthydron-keys-${{ github.run_number }}.apk
+          if [ -f keys/build/outputs/apk/release/keys-release.apk ]; then
+            cp keys/build/outputs/apk/release/keys-release.apk elthydron-keys-${{ github.run_number }}.apk
+          fi
+          rm -f keys/keys.p12
+
+      - name: Show who signed each app
+        continue-on-error: true
+        run: |
+          SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          for f in elthydron-*.apk; do echo "== $f"; "$SIGNER" verify --print-certs "$f" | grep -E "SHA-256|DN"; done
 
       - name: Publish as a release (download link for the phone)
         uses: softprops/action-gh-release@v2

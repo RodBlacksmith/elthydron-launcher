@@ -4,3 +4,7 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+# The keyboard's signing key is a GitHub secret, never a file in the repository.
+keys/keys.p12
+*.p12
+KEYS_SIGNING*

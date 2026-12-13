@@ -20,23 +20,25 @@ android {
         versionName = "0.1.$buildNumber"
     }
 
-    // The same fixed key as the launcher, so every new build installs over the previous one.
+    // The keyboard's own key. It's never in the repository: the build gets it from a GitHub secret
+    // (KEYS_SIGNING) and puts it here just for the build. Without it, no installable keyboard is made.
+    val keysStore = file("keys.p12")
+    val keysPassword = System.getenv("KEYS_STORE_PASSWORD")
     signingConfigs {
-        create("elthydron") {
-            storeFile = rootProject.file("app/elthydron.keystore")
-            storePassword = "elthydron"
-            keyAlias = "elthydron"
-            keyPassword = "elthydron"
+        if (keysStore.exists() && !keysPassword.isNullOrEmpty()) {
+            create("keys") {
+                storeFile = keysStore
+                storePassword = keysPassword
+                keyAlias = "keys"
+                keyPassword = keysPassword
+            }
         }
     }
 
     buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("elthydron")
-        }
         getByName("release") {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("elthydron")
+            signingConfig = signingConfigs.findByName("keys")
         }
     }
 
