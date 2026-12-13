@@ -168,6 +168,7 @@ class SetupActivity : ComponentActivity() {
                     "The quick row: . , ! ? : ' - @ and ↵, one tap each.",
                     ". , ! ? : bring their own space; ⌫ right after takes just the space away.",
                     "It remembers the word you last chose for the same keys, like the old phones did.",
+                    "A wrong word in the bar? Hold it, then tap again: it's forgotten (spell it again to bring it back).",
                 )) {
                     Text("•  $line", color = p.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp))
                 }

@@ -243,6 +243,23 @@ class Composer(
         }
     }
 
+    /**
+     * Forgets the word at [i] in the bar (held, then confirmed): a word you taught is deleted,
+     * a dictionary word is hidden. The word in progress is looked up again without it.
+     * Returns the word forgotten, or null.
+     */
+    fun forget(i: Int): String? {
+        if (punctuation || i !in candidates.indices) return null
+        val raw = candidates[i]
+        // "Sim." offers are the word plus a mark: forget the word itself.
+        val word = if (raw.length > 1 && raw.last().toString() in WORD_MARKS && raw.dropLast(1) == wordBeforeOne) wordBeforeOne else raw
+        val lex = lexicon(lang) ?: return null
+        lex.learned.forget(word, lex.isDictionaryWord(word))
+        onLearn(lang)
+        if (seq.isNotEmpty()) refresh()
+        return word
+    }
+
     fun pick(i: Int) {
         autoSpace = false
         if (punctuation) {

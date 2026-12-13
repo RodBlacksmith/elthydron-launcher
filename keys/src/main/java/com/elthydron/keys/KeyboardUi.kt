@@ -85,6 +85,15 @@ fun KeyboardUi(service: KeysService) {
 @Composable
 private fun WordBar(service: KeysService, look: Look, p: KeysPalette) {
     val listState = rememberLazyListState()
+    // The word held for forgetting, waiting for the confirming tap.
+    var confirming by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(look.candidates) { confirming = null }
+    LaunchedEffect(confirming) {
+        if (confirming != null) {
+            kotlinx.coroutines.delay(4000)
+            confirming = null
+        }
+    }
     LaunchedEffect(look.index, look.candidates) {
         if (look.candidates.isNotEmpty()) listState.animateScrollToItem(look.index.coerceAtMost(look.candidates.size - 1))
     }
@@ -124,9 +133,25 @@ private fun WordBar(service: KeysService, look: Look, p: KeysPalette) {
                 )
                 else -> LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(look.candidates) { i, word ->
-                        Chip(word, if (i == look.index) p.accent else p.text, p, filled = i == look.index) {
-                            service.buzz(KeysService.Buzz.SMALL)
-                            service.act { pick(i) }
+                        if (confirming == i && !look.punctuation) {
+                            // Held: one more tap forgets it; tap anything else and nothing happens.
+                            Chip("Forget “$word”?", p.accent2, p, filled = true, onHold = { confirming = null }) {
+                                service.buzz(KeysService.Buzz.HOLD)
+                                confirming = null
+                                service.forget(i)
+                            }
+                        } else {
+                            Chip(
+                                word, if (i == look.index) p.accent else p.text, p, filled = i == look.index,
+                                onHold = if (look.punctuation) null else ({
+                                    service.buzz(KeysService.Buzz.HOLD)
+                                    confirming = i
+                                }),
+                            ) {
+                                confirming = null
+                                service.buzz(KeysService.Buzz.SMALL)
+                                service.act { pick(i) }
+                            }
                         }
                     }
                 }
@@ -149,13 +174,25 @@ private fun Hint(text: String, p: KeysPalette) {
 }
 
 @Composable
-private fun Chip(text: String, color: Color, p: KeysPalette, filled: Boolean, onTap: () -> Unit) {
+private fun Chip(
+    text: String,
+    color: Color,
+    p: KeysPalette,
+    filled: Boolean,
+    onHold: (() -> Unit)? = null,
+    onTap: () -> Unit,
+) {
     Box(
         Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (filled) p.accent.copy(alpha = 0.18f) else Color.Transparent)
             .border(1.dp, if (filled) p.accent.copy(alpha = 0.7f) else p.keyEdge.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-            .pointerInput(text) { detectTapGestures(onTap = { onTap() }) }
+            .pointerInput(text, onHold) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onLongPress = if (onHold != null) ({ onHold() }) else null,
+                )
+            }
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Text(text, color = color, fontSize = 16.sp, maxLines = 1)

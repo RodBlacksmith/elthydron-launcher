@@ -123,20 +123,36 @@ class Learned {
     val counts = HashMap<String, Int>()
     val lastPick = HashMap<String, String>()
 
+    /** Dictionary words you told it never to offer. */
+    val hidden = HashSet<String>()
+
     fun use(seq: String, word: String) {
         counts[word] = (counts[word] ?: 0) + 1
         lastPick[seq] = word
+        hidden.remove(word)
+    }
+
+    /**
+     * Forgets a word: if you taught it, it's gone; if it's a dictionary word, it's hidden.
+     * Spelling it again later brings it back.
+     */
+    fun forget(word: String, inDictionary: Boolean) {
+        counts.remove(word)
+        lastPick.entries.removeAll { it.value == word }
+        if (inDictionary) hidden.add(word)
     }
 
     fun clear() {
         counts.clear()
         lastPick.clear()
+        hidden.clear()
     }
 
     fun write(): String {
         val sb = StringBuilder()
         for ((w, n) in counts) sb.append("w\t").append(w).append('\t').append(n).append('\n')
         for ((s, w) in lastPick) sb.append("p\t").append(s).append('\t').append(w).append('\n')
+        for (w in hidden) sb.append("h\t").append(w).append("\t-\n")
         return sb.toString()
     }
 
@@ -149,6 +165,7 @@ class Learned {
                 when (parts[0]) {
                     "w" -> l.counts[parts[1]] = parts[2].toIntOrNull() ?: 1
                     "p" -> l.lastPick[parts[1]] = parts[2]
+                    "h" -> l.hidden.add(parts[1])
                 }
             }
             return l
@@ -162,7 +179,7 @@ class Lexicon(val dict: Dictionary, val learned: Learned) {
     /** Every word for [seq], best first: your last pick, then words you use, then the most common. */
     fun candidates(seq: String, more: Int = 6): Pair<List<String>, Boolean> {
         val exact = LinkedHashMap<String, Long>()
-        for ((w, f) in dict.exact(seq)) exact[w] = f
+        for ((w, f) in dict.exact(seq)) if (w !in learned.hidden) exact[w] = f
         for ((w, _) in learned.counts) if (Keypad.sequence(w) == seq && w !in exact) exact[w] = 0L
         val ranked = exact.keys.sortedWith(
             compareByDescending<String> { if (learned.lastPick[seq] == it) 1 else 0 }
@@ -170,7 +187,9 @@ class Lexicon(val dict: Dictionary, val learned: Learned) {
                 .thenByDescending { exact[it] ?: 0L }
         )
         val longer = LinkedHashMap<String, Long>()
-        for ((w, f) in dict.longer(seq, more)) longer[w] = f
+        for ((w, f) in dict.longer(seq, more + learned.hidden.size.coerceAtMost(20))) {
+            if (w !in learned.hidden) longer[w] = f
+        }
         for ((w, _) in learned.counts) {
             val s = Keypad.sequence(w) ?: continue
             if (s.length > seq.length && s.startsWith(seq) && w !in longer) longer[w] = Long.MAX_VALUE / 2
@@ -179,6 +198,12 @@ class Lexicon(val dict: Dictionary, val learned: Learned) {
             .sortedWith(compareByDescending<String> { learned.counts[it] ?: 0 }.thenByDescending { longer[it] ?: 0L })
             .take(more)
         return Pair(ranked + longerRanked.filter { it !in exact }, ranked.isNotEmpty())
+    }
+
+    /** True if [word] is in the dictionary itself (not only something you taught it). */
+    fun isDictionaryWord(word: String): Boolean {
+        val s = Keypad.sequence(word) ?: return false
+        return dict.exact(s).any { it.first == word }
     }
 
     /** True if typing [seq] can still lead to a word. */

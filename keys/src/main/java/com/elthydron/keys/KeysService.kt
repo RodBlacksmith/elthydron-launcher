@@ -199,6 +199,13 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         refreshLook()
     }
 
+    /** Held a word in the bar and confirmed: it's forgotten. */
+    fun forget(i: Int) {
+        var gone: String? = null
+        act { gone = forget(i) }
+        gone?.let { android.widget.Toast.makeText(this, "Forgot “$it”", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
     fun switchLanguage() {
         act { switchLanguage() }
         KeysPrefs.set(this, "lang", composer.lang)
