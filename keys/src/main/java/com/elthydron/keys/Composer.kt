@@ -72,6 +72,21 @@ class Composer(
     private var punctuation = false
     private var punctIndex = 0
 
+    /**
+     * True right after a space was added by itself after . , ! ? : ; …
+     * The next ⌫ takes just that space away; 0 doesn't add a second one; another mark goes
+     * right after the first ("?!", "...") with the space moved after it.
+     */
+    private var autoSpace = false
+
+    /** The word on show when 1 was pressed after it: it's offered with . , ? ! after it. */
+    private var wordBeforeOne = ""
+
+    /** Takes back the space added by itself, if the last thing typed was one. */
+    private fun dropAutoSpace(had: Boolean) {
+        if (had) editor.deleteBefore(1)
+    }
+
     private var tapKey: Char? = null
     private var tapIndex = 0
     private var tapTime = 0L
@@ -126,14 +141,22 @@ class Composer(
     // ---- Keys ------------------------------------------------------------------------
 
     fun digit(d: Char) {
+        val hadAuto = autoSpace
+        autoSpace = false
         when (mode) {
             Mode.NUM -> editor.commit(d.toString())
-            Mode.ABC -> multiTap(d)
+            Mode.ABC -> if (d == '0' && hadAuto) Unit else multiTap(d)
             Mode.T9 -> when (d) {
-                '0' -> space()
-                '1' -> one()
+                '0' -> space(hadAuto)
+                '1' -> one(hadAuto)
                 else -> {
                     if (punctuation) endPunctuation()
+                    autoSpace = false
+                    if (seq.isNotEmpty() && seq.last() == '1' && !apostropheGoesOn(seq.toString() + d)) {
+                        // "Sim." then a new word: keep the mark, add its space, start the word.
+                        val done = commitWord()
+                        if (done.isNotEmpty() && done.last().toString() in AUTO_SPACE_AFTER) editor.commit(" ")
+                    }
                     if (seq.isEmpty()) capWord = shouldCap()
                     seq.append(d)
                     refresh()
@@ -145,21 +168,31 @@ class Composer(
     /** Holding a key types its number, whatever the mode. */
     fun holdDigit(d: Char) {
         finishAll()
+        autoSpace = false
         editor.commit(d.toString())
     }
 
-    private fun one() {
+    private fun one(hadAuto: Boolean) {
         when {
             punctuation -> {
                 punctIndex = (punctIndex + 1) % Keypad.PUNCTUATION.size
                 showPunctuation()
             }
-            seq.isNotEmpty() && lexicon(lang)?.reachable(seq.toString() + "1") == true -> {
+            // 1 again right after a word: the next mark (Sim. → Sim, → Sim? → Sim!).
+            seq.isNotEmpty() && seq.last() == '1' && candidates.isNotEmpty() -> {
+                index = (index + 1) % WORD_MARKS.size
+                show()
+            }
+            // 1 after a word: the word with a full stop, as the old phones did. Carry on typing
+            // letters instead and it becomes the word with ' or - (I'm, don't, diz-me).
+            seq.isNotEmpty() -> {
+                wordBeforeOne = if (candidates.isNotEmpty()) candidates[index] else lastGood
                 seq.append('1')
                 refresh()
             }
             else -> {
                 commitWord()
+                dropAutoSpace(hadAuto)
                 punctuation = true
                 punctIndex = 0
                 showPunctuation()
@@ -167,16 +200,27 @@ class Composer(
         }
     }
 
-    private fun space() {
+    private fun space(hadAuto: Boolean) {
         when {
-            seq.isNotEmpty() -> commitWord()
-            punctuation -> endPunctuation()
+            seq.isNotEmpty() -> {
+                commitWord()
+                editor.commit(" ")
+            }
+            punctuation -> {
+                endPunctuation()
+                if (!autoSpace) editor.commit(" ")
+                autoSpace = false
+            }
+            // The mark already brought its space: 0 just confirms it.
+            hadAuto -> Unit
+            else -> editor.commit(" ")
         }
-        editor.commit(" ")
     }
 
     /** *: the next word for the same keys, or the next mark. */
     fun star() {
+        val hadAuto = autoSpace
+        autoSpace = false
         when {
             mode == Mode.T9 && seq.isNotEmpty() && candidates.isNotEmpty() -> {
                 // Same keys, next word; only the longer words when no word is exactly this long.
@@ -190,6 +234,8 @@ class Composer(
             }
             else -> {
                 finishAll()
+                dropAutoSpace(hadAuto || autoSpace)
+                autoSpace = false
                 punctuation = true
                 punctIndex = 0
                 showPunctuation()
@@ -198,6 +244,7 @@ class Composer(
     }
 
     fun pick(i: Int) {
+        autoSpace = false
         if (punctuation) {
             punctIndex = i.coerceIn(0, Keypad.PUNCTUATION.size - 1)
             showPunctuation()
@@ -212,6 +259,11 @@ class Composer(
     }
 
     fun backspace() {
+        if (autoSpace) {
+            autoSpace = false
+            editor.deleteBefore(1)
+            return
+        }
         when {
             mode == Mode.T9 && seq.isNotEmpty() -> {
                 seq.setLength(seq.length - 1)
@@ -243,6 +295,7 @@ class Composer(
 
     /** Holding ⌫ clears the word before the cursor, as holding C did. */
     fun holdBackspace() {
+        autoSpace = false
         if (mode == Mode.T9 && seq.isNotEmpty() || punctuation || tapKey != null) {
             reset()
             editor.compose("")
@@ -260,12 +313,29 @@ class Composer(
 
     /** The quick keys (. , ! ? : ' - @): finish the word and add the mark right after it. */
     fun symbol(mark: String) {
+        val hadAuto = autoSpace
+        autoSpace = false
         finishAll()
+        dropAutoSpace(hadAuto || autoSpace)
+        autoSpace = false
+        if (mark in AUTO_SPACE_AFTER) {
+            // "Olá " then ! gives "Olá! ", not "Olá ! ".
+            val b = editor.textBefore(2)
+            if (b.length == 2 && b[1] == ' ' && !b[0].isWhitespace()) editor.deleteBefore(1)
+        }
         editor.commit(mark)
+        if (mark in AUTO_SPACE_AFTER) {
+            editor.commit(" ")
+            autoSpace = true
+        }
     }
 
     fun enter() {
+        val hadAuto = autoSpace
+        autoSpace = false
         finishAll()
+        dropAutoSpace(hadAuto || autoSpace)
+        autoSpace = false
         editor.enter()
     }
 
@@ -304,6 +374,17 @@ class Composer(
             return
         }
         real = true
+        if (s.length > 1 && s.last() == '1' && wordBeforeOne.isNotEmpty()) {
+            val marks = WORD_MARKS.map { wordBeforeOne + it }
+            val (more, _) = lex.candidates(s)
+            candidates = marks + more.filter { it !in marks }
+            exactCount = marks.size
+            index = 0
+            stuck = false
+            real = true
+            show()
+            return
+        }
         val (list, hasExact) = lex.candidates(s)
         exactCount = if (hasExact) list.count { Keypad.sequence(it)?.length == s.length } else 0
         when {
@@ -337,8 +418,9 @@ class Composer(
         editor.compose(cased(word))
     }
 
-    private fun commitWord() {
-        if (seq.isEmpty()) return
+    /** Writes the word on show for good, learns it, and returns what was written. */
+    private fun commitWord(): String {
+        if (seq.isEmpty()) return ""
         val s = seq.toString()
         val word = when {
             candidates.isNotEmpty() -> candidates[index]
@@ -347,15 +429,35 @@ class Composer(
         val typed = cased(word)
         editor.compose(typed)
         editor.finishComposing()
-        val wordSeq = Keypad.sequence(word)
+        // "Sim." is learnt as "sim".
+        val learnt = if (word.length > 1 && word.last().toString() in WORD_MARKS && word.dropLast(1) == wordBeforeOne) {
+            wordBeforeOne
+        } else {
+            word
+        }
+        val wordSeq = Keypad.sequence(learnt)
         if (learning && real && wordSeq != null && candidates.isNotEmpty()) {
-            lexicon(lang)?.learned?.use(wordSeq, word)
+            lexicon(lang)?.learned?.use(wordSeq, learnt)
             onLearn(lang)
         }
         seq.setLength(0)
         candidates = emptyList()
         stuck = false
         lastGood = ""
+        wordBeforeOne = ""
+        return typed
+    }
+
+    /**
+     * After "Word." a letter key starts a new word, unless it makes a word with an apostrophe
+     * there (I'm, don't, it's) and you hadn't moved on to another mark. Hyphens come from the
+     * quick - key instead: in Portuguese "diz" - "me" are two ordinary words.
+     */
+    private fun apostropheGoesOn(next: String): Boolean {
+        if (index != 0) return false
+        val pos = next.length - 2
+        val lex = lexicon(lang) ?: return false
+        return lex.candidates(next, 12).first.any { it.getOrNull(pos) == '\'' }
     }
 
     /** The first letter of each key, for keys no word fits. */
@@ -370,6 +472,10 @@ class Composer(
     private fun endPunctuation() {
         editor.finishComposing()
         punctuation = false
+        if (Keypad.PUNCTUATION[punctIndex] in AUTO_SPACE_AFTER) {
+            editor.commit(" ")
+            autoSpace = true
+        }
     }
 
     // ---- Multi-tap -------------------------------------------------------------------
@@ -444,6 +550,8 @@ class Composer(
     // ---- State -----------------------------------------------------------------------
 
     private fun reset() {
+        autoSpace = false
+        wordBeforeOne = ""
         seq.setLength(0)
         candidates = emptyList()
         index = 0
@@ -469,5 +577,11 @@ class Composer(
     companion object {
         /** Press the same key again within this time for its next letter. */
         const val TAP_WINDOW = 900L
+
+        /** What 1 offers right after a word, in order. */
+        val WORD_MARKS = listOf(".", ",", "?", "!")
+
+        /** Marks that bring a space after them. ' - @ and the rest don't. */
+        val AUTO_SPACE_AFTER = setOf(".", ",", "!", "?", ":", ";", "…")
     }
 }

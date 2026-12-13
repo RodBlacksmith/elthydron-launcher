@@ -159,12 +159,14 @@ class SetupActivity : ComponentActivity() {
                     "2–9: one press per letter; the keyboard guesses the word.",
                     "* : the next word for the same keys (good → home → gone).",
                     "0 : space, and keeps the word.",
-                    "1 : . , ? ! between words (press again for the next mark); ' or - inside one (don't, diz-me).",
+                    "1 after a word: Word. (press 1 again for , ? !); keep typing for I'm, don't.",
+                    "Hyphens: the quick - key, then the next word (diz - me → diz-me).",
                     "# : Portuguese ⇄ English.",
                     "Hold a key for its number. Hold ⌫ to clear the word before.",
                     "No word fits? Tap \"Spell it\", spell it the old way, then 0: it's learnt.",
                     "⇧ : Abc → abc → ABC.   mode: T9 → Abc (multi-tap) → 123.",
                     "The quick row: . , ! ? : ' - @ and ↵, one tap each.",
+                    ". , ! ? : bring their own space; ⌫ right after takes just the space away.",
                     "It remembers the word you last chose for the same keys, like the old phones did.",
                 )) {
                     Text("•  $line", color = p.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp))

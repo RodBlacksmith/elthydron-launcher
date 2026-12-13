@@ -55,9 +55,32 @@ jobs:
       - name: Build the apps
         run: gradle assembleRelease --stacktrace
 
+      # The launcher hands over from its old key (public in this repository) to the private one:
+      # Android 9+ accepts the update because the old key vouches for the new one in a "lineage".
+      # From then on, only an update signed with the private key can install over it.
       - name: Name the APKs
         run: |
-          cp app/build/outputs/apk/release/app-release.apk elthydron-launcher-${{ github.run_number }}.apk
+          LAUNCHER=elthydron-launcher-${{ github.run_number }}.apk
+          if [ -f keys/keys.p12 ]; then
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+            if [ ! -f app/launcher.lineage ]; then
+              "${BT}apksigner" rotate --out app/launcher.lineage \
+                --old-signer --ks app/elthydron.keystore --ks-key-alias elthydron --ks-pass pass:elthydron \
+                --new-signer --ks keys/keys.p12 --ks-key-alias keys --ks-pass env:KEYS_STORE_PASSWORD
+              git config user.name "github-actions[bot]"
+              git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+              git add app/launcher.lineage
+              git commit -m "Add the launcher's key lineage (old key vouches for the new one)"
+              git push
+            fi
+            "${BT}apksigner" sign \
+              --ks app/elthydron.keystore --ks-key-alias elthydron --ks-pass pass:elthydron \
+              --next-signer --ks keys/keys.p12 --ks-key-alias keys --ks-pass env:KEYS_STORE_PASSWORD \
+              --lineage app/launcher.lineage --rotation-min-sdk-version 28 \
+              --out "$LAUNCHER" app/build/outputs/apk/release/app-release.apk
+          else
+            cp app/build/outputs/apk/release/app-release.apk "$LAUNCHER"
+          fi
           if [ -f keys/build/outputs/apk/release/keys-release.apk ]; then
             cp keys/build/outputs/apk/release/keys-release.apk elthydron-keys-${{ github.run_number }}.apk
           fi
@@ -67,7 +90,7 @@ jobs:
         continue-on-error: true
         run: |
           SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
-          for f in elthydron-*.apk; do echo "== $f"; "$SIGNER" verify --print-certs "$f" | grep -E "SHA-256|DN"; done
+          for f in elthydron-*.apk; do echo "== $f"; "$SIGNER" verify --verbose --print-certs "$f" | grep -E "Verified using|SHA-256|DN"; done
 
       - name: Publish as a release (download link for the phone)
         uses: softprops/action-gh-release@v2
