@@ -63,14 +63,19 @@ fun KeyboardUi(service: KeysService) {
             .background(Brush.verticalGradient(listOf(p.bgTop, p.bgBottom)))
             .padding(bottom = 6.dp)
     ) {
+        val k = prefs.scale.coerceIn(0.6f, 1.2f)
         WordBar(service, look, p)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            // Smaller keys sit closer to your thumb; the space they free goes next to the side buttons.
+            val pad = (0.81f * (1f - k)).coerceAtLeast(0f)
             if (prefs.hand == "right") {
-                SideColumn(service, p, Modifier.weight(0.19f))
-                Keypad(service, look, p, digits, Modifier.weight(0.81f))
+                SideColumn(service, p, k, Modifier.weight(0.19f))
+                if (pad > 0f) Spacer(Modifier.weight(pad))
+                Keypad(service, look, p, digits, k, Modifier.weight(0.81f * k))
             } else {
-                Keypad(service, look, p, digits, Modifier.weight(0.81f))
-                SideColumn(service, p, Modifier.weight(0.19f))
+                Keypad(service, look, p, digits, k, Modifier.weight(0.81f * k))
+                if (pad > 0f) Spacer(Modifier.weight(pad))
+                SideColumn(service, p, k, Modifier.weight(0.19f))
             }
         }
     }
@@ -159,18 +164,18 @@ private fun Chip(text: String, color: Color, p: KeysPalette, filled: Boolean, on
 
 /** The quick marks, the controls, and the twelve keys. */
 @Composable
-private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: FontFamily, modifier: Modifier) {
+private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: FontFamily, k: Float, modifier: Modifier) {
     val gap = 4.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            for (mark in QUICK_TOP) QuickKey(service, mark, p, Modifier.weight(1f)) { service.act { symbol(mark) } }
+        Row(Modifier.fillMaxWidth().height((34 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            for (mark in QUICK_TOP) QuickKey(service, mark, p, k, Modifier.weight(1f)) { service.act { symbol(mark) } }
         }
-        Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            for (mark in QUICK_BOTTOM) QuickKey(service, mark, p, Modifier.weight(1f)) { service.act { symbol(mark) } }
-            QuickKey(service, "↵", p, Modifier.weight(2f), strong = true) { service.act { enter() } }
+        Row(Modifier.fillMaxWidth().height((34 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            for (mark in QUICK_BOTTOM) QuickKey(service, mark, p, k, Modifier.weight(1f)) { service.act { symbol(mark) } }
+            QuickKey(service, "↵", p, k, Modifier.weight(2f), strong = true) { service.act { enter() } }
         }
-        Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            ControlKey(caseLabel(look.shownCase, look.case), "⇧", p) { service.act { cycleCase() } }
+        Row(Modifier.fillMaxWidth().height((42 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            ControlKey(caseLabel(look.shownCase, look.case), "⇧", p, k) { service.act { cycleCase() } }
             ControlKey(
                 when (look.mode) {
                     Mode.T9 -> "T9"
@@ -179,9 +184,10 @@ private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: Fon
                 },
                 "mode",
                 p,
+                k,
             ) { service.act { cycleMode() } }
             Key(
-                service, p, digits, Modifier.weight(1f).fillMaxHeight(),
+                service, p, digits, k, Modifier.weight(1f).fillMaxHeight(),
                 big = "⌫", small = "hold: word", bigSize = 20,
                 buzz = KeysService.Buzz.KEY,
                 onTap = { service.act { backspace() } },
@@ -194,11 +200,11 @@ private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: Fon
             listOf("7" to "pqrs", "8" to "tuv", "9" to "wxyz"),
         )
         for (row in rows) {
-            Row(Modifier.fillMaxWidth().height(54.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            Row(Modifier.fillMaxWidth().height((54 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 for ((d, letters) in row) {
                     val c = d[0]
                     Key(
-                        service, p, digits, Modifier.weight(1f).fillMaxHeight(),
+                        service, p, digits, k, Modifier.weight(1f).fillMaxHeight(),
                         big = d, small = letters,
                         nub = c == '5',
                         buzz = if (c == '5') KeysService.Buzz.NUB else KeysService.Buzz.KEY,
@@ -208,23 +214,23 @@ private fun Keypad(service: KeysService, look: Look, p: KeysPalette, digits: Fon
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(54.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Row(Modifier.fillMaxWidth().height((54 * k).dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
             Key(
-                service, p, digits, Modifier.weight(1f).fillMaxHeight(),
+                service, p, digits, k, Modifier.weight(1f).fillMaxHeight(),
                 big = "*", small = if (look.mode == Mode.T9) "next" else "marks",
                 buzz = KeysService.Buzz.KEY,
                 onTap = { service.act { star() } },
                 onHold = { service.act { star() } },
             )
             Key(
-                service, p, digits, Modifier.weight(1f).fillMaxHeight(),
+                service, p, digits, k, Modifier.weight(1f).fillMaxHeight(),
                 big = "0", small = "␣",
                 buzz = KeysService.Buzz.SPACE,
                 onTap = { service.act { digit('0') } },
                 onHold = { service.act { holdDigit('0') } },
             )
             Key(
-                service, p, digits, Modifier.weight(1f).fillMaxHeight(),
+                service, p, digits, k, Modifier.weight(1f).fillMaxHeight(),
                 big = "#", small = if (look.lang == "pt") "PT → EN" else "EN → PT",
                 buzz = KeysService.Buzz.KEY,
                 onTap = { service.switchLanguage() },
@@ -240,6 +246,7 @@ private fun Key(
     service: KeysService,
     p: KeysPalette,
     digits: FontFamily,
+    k: Float,
     modifier: Modifier,
     big: String,
     small: String,
@@ -273,8 +280,8 @@ private fun Key(
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(big, color = p.accent, fontFamily = digits, fontSize = bigSize.sp, maxLines = 1)
-            Text(small, color = p.textDim, fontSize = 11.sp, maxLines = 1)
+            Text(big, color = p.accent, fontFamily = digits, fontSize = (bigSize * k).sp, maxLines = 1)
+            Text(small, color = p.textDim, fontSize = (11 * k).coerceAtLeast(8.5f).sp, maxLines = 1)
             if (nub) {
                 Spacer(Modifier.height(2.dp))
                 Box(Modifier.size(width = 10.dp, height = 3.dp).clip(CircleShape).background(p.accent2))
@@ -284,7 +291,7 @@ private fun Key(
 }
 
 @Composable
-private fun RowScope.ControlKey(label: String, small: String, p: KeysPalette, onTap: () -> Unit) {
+private fun RowScope.ControlKey(label: String, small: String, p: KeysPalette, k: Float, onTap: () -> Unit) {
     var pressed by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -306,14 +313,14 @@ private fun RowScope.ControlKey(label: String, small: String, p: KeysPalette, on
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, color = p.accent2, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = p.accent2, fontSize = (15 * k).sp, fontWeight = FontWeight.Bold)
             Text(small, color = p.textDim, fontSize = 9.sp)
         }
     }
 }
 
 @Composable
-private fun QuickKey(service: KeysService, mark: String, p: KeysPalette, modifier: Modifier, strong: Boolean = false, onTap: () -> Unit) {
+private fun QuickKey(service: KeysService, mark: String, p: KeysPalette, k: Float, modifier: Modifier, strong: Boolean = false, onTap: () -> Unit) {
     var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
@@ -340,21 +347,21 @@ private fun QuickKey(service: KeysService, mark: String, p: KeysPalette, modifie
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(mark, color = if (strong) p.accent else p.text, fontSize = if (strong) 18.sp else 17.sp, fontWeight = FontWeight.Bold)
+        Text(mark, color = if (strong) p.accent else p.text, fontSize = ((if (strong) 18 else 17) * k).sp, fontWeight = FontWeight.Bold)
     }
 }
 
 /** The rarer buttons, on the side away from your thumb. */
 @Composable
-private fun SideColumn(service: KeysService, p: KeysPalette, modifier: Modifier) {
+private fun SideColumn(service: KeysService, p: KeysPalette, k: Float, modifier: Modifier) {
     Column(
         modifier.padding(end = 4.dp, start = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        SideButton("⇆", "swap", p) { service.buzz(KeysService.Buzz.SMALL); service.swapHand() }
-        SideButton("🌐", "keyboard", p) { service.nextKeyboard() }
-        SideButton("⌄", "hide", p) { service.hide() }
-        SideButton("⚙", "setup", p) { service.openSetup() }
+        SideButton("⇆", "swap", p, (66 * k).dp) { service.buzz(KeysService.Buzz.SMALL); service.swapHand() }
+        SideButton("🌐", "keyboard", p, (66 * k).dp) { service.nextKeyboard() }
+        SideButton("⌄", "hide", p, (66 * k).dp) { service.hide() }
+        SideButton("⚙", "setup", p, (66 * k).dp) { service.openSetup() }
     }
 }
 

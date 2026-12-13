@@ -45,6 +45,8 @@ data class KeysPrefs(
     val hand: String = "right",
     val haptics: Boolean = true,
     val lang: String = "pt",
+    /** Key size: 1.0 was the first build's size; 0.85 is 15% smaller. */
+    val scale: Float = 0.85f,
 ) {
     val palette: KeysPalette get() = if (theme == "varxarion") Varxarion else Faedhros
 
@@ -58,6 +60,7 @@ data class KeysPrefs(
                 hand = p.getString("hand", "right") ?: "right",
                 haptics = p.getBoolean("haptics", true),
                 lang = p.getString("lang", "pt") ?: "pt",
+                scale = p.getFloat("scale", 0.85f),
             )
         }
 
@@ -67,6 +70,7 @@ data class KeysPrefs(
                 is String -> e.putString(key, value)
                 is Boolean -> e.putBoolean(key, value)
                 is Long -> e.putLong(key, value)
+                is Float -> e.putFloat(key, value)
             }
             e.apply()
         }

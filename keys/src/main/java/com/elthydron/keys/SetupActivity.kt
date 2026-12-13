@@ -131,6 +131,12 @@ class SetupActivity : ComponentActivity() {
                     Choice("Left thumb", prefs.hand == "left", p) { change("hand", "left") }
                 }
                 Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, size) in listOf("Small" to 0.75f, "Medium" to 0.85f, "Large" to 1f)) {
+                        Choice(label, kotlin.math.abs(prefs.scale - size) < 0.01f, p) { change("scale", size) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Buzz on every key", color = p.text, fontSize = 15.sp)
